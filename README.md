@@ -1,262 +1,108 @@
-# cache-aside-pattern-demo
-Middleware Technology project demonstrating the Cache Aside Pattern using Docker, Redis and PostgreSQL.
 # Cache Aside Pattern Demo
 
-## Overview
+A Dockerized Flask application that demonstrates the **cache-aside pattern** with Redis and PostgreSQL. Use the dashboard to look up sample products and see whether each response came from the cache or the database.
 
-This project demonstrates the Cache Aside Pattern using:
+## What you need
 
-- Flask
-- PostgreSQL
-- Redis
-- Docker
-- Docker Compose
+- Docker Desktop, installed and running
+- Git, if you need to clone the repository
 
-The application shows how caching can reduce database load and improve performance.
-
-Instead of querying PostgreSQL for every request, frequently requested products are temporarily stored in Redis. Future requests can then be served directly from Redis, resulting in significantly faster response times.
-
----
-
-# Architecture
-
-```text
-                Client
-                   |
-                   v
-            Flask Application
-                   |
-           -----------------
-           |               |
-           v               v
-        Redis         PostgreSQL
-        Cache          Database
-```
-
-## Components
-
-### Flask
-
-Flask acts as the middleware layer and exposes REST endpoints to the user.
-
-### PostgreSQL
-
-PostgreSQL stores the persistent product information.
-
-### Redis
-
-Redis stores frequently accessed products in memory.
-
-### Docker
-
-Docker runs all services inside isolated containers.
-
-### Docker Compose
-
-Docker Compose starts all containers together and manages their communication.
-
----
-
-# Cache Aside Pattern
-
-The Cache Aside Pattern works as follows:
-
-```text
-1. User requests a product.
-
-2. Flask checks Redis.
-
-3. Is the product already cached?
-
-   YES
-     |
-     v
-   Return product from Redis.
-
-   NO
-     |
-     v
-   Retrieve product from PostgreSQL.
-     |
-     v
-   Store product in Redis.
-     |
-     v
-   Return product to user.
-```
-
----
-
-# Requirements
-
-Before running the project, install:
-
-- Docker Desktop
-- Git
-
-Verify installation:
+Check that Docker Compose is available:
 
 ```bash
 docker --version
-```
-
-Example:
-
-```bash
-Docker version 29.x.x
-```
-
-Verify Docker Compose:
-
-```bash
 docker compose version
 ```
 
-Example:
+## Get the project
+
+If you have not already opened the project:
 
 ```bash
-Docker Compose version v5.x.x
-```
-
-Verify Git:
-
-```bash
-git --version
-```
-
----
-
-# Clone The Repository
-
-Open a terminal and run:
-
-```bash
-git clone https://github.com/YOUR_USERNAME/cache-aside-pattern-demo.git
-```
-
-Navigate into the project directory:
-
-```bash
+git clone https://github.com/aleksandradimova/cache-aside-pattern-demo.git
 cd cache-aside-pattern-demo
 ```
 
----
+Run the following commands from the project root (the directory containing `docker-compose.yml`).
 
-# Project Structure
+## Start the application
+
+Build the Flask image and start Flask, PostgreSQL, and Redis:
+
+```bash
+docker compose up --build
+```
+
+The first run can take a little while as Docker downloads images and installs the Python dependencies. Leave this terminal open while using the app. In another terminal, you can check that the containers are running:
+
+```bash
+docker compose ps
+```
+
+You should see the `app`, `db`, and `redis` services with a running/up status. The dashboard checks both dependencies; its status may briefly show as degraded while PostgreSQL and Redis start.
+
+Open the dashboard:
+
+**[http://localhost:5000](http://localhost:5000)**
+
+The dashboard is served by Flask. Do not open `app/templates/index.html` directly in a browser; its template and API requests need the Flask server.
+
+To run the services in the background instead:
+
+```bash
+docker compose up --build -d
+docker compose ps
+```
+
+To follow the Flask logs in background mode:
+
+```bash
+docker compose logs -f app
+```
+
+## Try the dashboard
+
+The database is initialized with these sample products:
+
+| ID | Name | Category | Price | Stock |
+|---:|---|---|---:|---:|
+| 1 | Laptop | Electronics | €1,000.00 | 15 |
+| 2 | Phone | Electronics | €600.00 | 25 |
+| 3 | Monitor | Electronics | €300.00 | 10 |
+
+1. In the dashboard's **Query a product** panel, enter `1` and select **Run query**.
+2. The first lookup for that product should show **PostgreSQL** as its source. The activity panel records a cache miss followed by storing the product in Redis.
+3. Run the same query again. It should show **Redis cache** as its source; PostgreSQL is not queried on a cache hit.
+4. Try IDs `2` and `3` to see the same flow for the other sample products.
+
+The dashboard refreshes its metrics and activity automatically. The cache hit rate and counters are in memory and reset when the Flask container restarts.
+
+If product `1` is already cached, its first lookup will come from Redis instead. To force a fresh demonstration, restart Redis and wait for the service status to recover:
+
+```bash
+docker compose restart redis
+```
+
+Cached product entries expire after **60 seconds**.
+
+## API examples
+
+These endpoints are also available directly at `http://localhost:5000`.
+
+### Look up a product
+
+Request:
 
 ```text
-cache-aside-pattern-demo
-│
-├── app
-│   ├── app.py
-│   ├── requirements.txt
-│   │
-│   ├── templates
-│   │   └── index.html
-│   │
-│   └── static
-│       ├── app.js
-│       └── style.css
-│
-├── database
-│   └── init.sql
-│
-├── Dockerfile
-├── docker-compose.yml
-├── README.md
-└── .gitignore
+GET /product/1
 ```
 
----
-
-# Building The Project
-
-Build all Docker containers:
-
-```bash
-docker compose build
-```
-
-Docker will:
-
-1. Download required images
-2. Install application dependencies
-3. Build the Flask container
-4. Configure PostgreSQL
-5. Configure Redis
-
----
-
-# Starting The Project
-
-Start all services:
-
-```bash
-docker compose up
-```
-
-Or run them in background mode:
-
-```bash
-docker compose up -d
-```
-
-Expected output:
-
-```text
-app-1
-db-1
-redis-1
-```
-
-All containers should be running successfully.
-
----
-
-# Stopping The Project
-
-To stop the application:
-
-```bash
-CTRL + C
-```
-
-Or:
-
-```bash
-docker compose down
-```
-
----
-
-# Opening The Application
-
-Open your browser and navigate to:
-
-```text
-http://localhost:5000
-```
-
-The Cache Aside Dashboard will be displayed.
-
----
-
-# Testing The Cache Aside Pattern
-
-## First Request
-
-Open:
-
-```text
-http://localhost:5000/product/1
-```
-
-Example response:
+Example response on a cache miss (the response time varies):
 
 ```json
 {
   "source": "database",
-  "response_time_ms": 120.52,
+  "response_time_ms": 8.42,
   "product": {
     "id": 1,
     "name": "Laptop",
@@ -267,134 +113,68 @@ Example response:
 }
 ```
 
-### What happens?
+Repeating the request within 60 seconds should return `"source": "redis"` with the same product. The browser dashboard shows the product, its source, backend response time, and total round-trip time.
 
-1. Flask receives the request.
-2. Redis does not contain the product.
-3. Cache Miss occurs.
-4. PostgreSQL is queried.
-5. Product is returned.
-6. Product is stored inside Redis.
-
-Flow:
-
-```text
-Client
-  |
-  v
-Redis
-  |
-MISS
-  |
-  v
-PostgreSQL
-  |
-Store In Redis
-  |
-Return Result
-```
-
----
-
-## Second Request
-
-Refresh:
-
-```text
-http://localhost:5000/product/1
-```
-
-Example response:
+A product ID that is not in the sample data, such as `/product/99`, returns HTTP `404`:
 
 ```json
 {
-  "source": "redis",
-  "response_time_ms": 3.42,
-  "product": {
-    "id": 1,
-    "name": "Laptop",
-    "category": "Electronics",
-    "price": 1000.0,
-    "stock": 15
+  "error": "Product not found."
+}
+```
+
+### View cache statistics
+
+Request:
+
+```text
+GET /stats
+```
+
+Example after looking up product `1` twice:
+
+```json
+{
+  "cache_hits": 1,
+  "cache_misses": 1,
+  "total_requests": 2,
+  "hit_rate": 50.0
+}
+```
+
+The exact values depend on the requests made since the Flask process started. A product lookup that misses the cache counts as a miss, including a lookup for an unknown product.
+
+### Check service health
+
+Request:
+
+```text
+GET /health
+```
+
+When both dependencies are reachable, the endpoint returns HTTP `200`:
+
+```json
+{
+  "status": "healthy",
+  "services": {
+    "redis": "available",
+    "database": "available"
   }
 }
 ```
 
-### What happens?
+If Redis or PostgreSQL is unavailable, the endpoint returns HTTP `503` and reports the unavailable dependency. The dashboard also displays this state. Product lookups can still read from PostgreSQL when Redis is unavailable, but caching will not be available until Redis recovers.
 
-1. Flask receives the request.
-2. Redis already contains the product.
-3. Cache Hit occurs.
-4. Product is immediately returned.
-5. PostgreSQL is not accessed.
+### View cache events
 
-Flow:
+Request:
 
 ```text
-Client
-  |
-  v
-Redis
-  |
-HIT
-  |
-  v
-Return Result
+GET /events
 ```
 
----
-
-# Statistics Endpoint
-
-Open:
-
-```text
-http://localhost:5000/stats
-```
-
-Example:
-
-```json
-{
-  "cache_hits": 5,
-  "cache_misses": 2,
-  "total_requests": 7,
-  "hit_rate": 71.43
-}
-```
-
-## Explanation
-
-| Field | Description |
-|---------|-------------|
-| cache_hits | Number of successful cache lookups |
-| cache_misses | Number of failed cache lookups |
-| total_requests | Total requests processed |
-| hit_rate | Cache effectiveness percentage |
-
----
-
-# Health Endpoint
-
-The dashboard checks whether the Redis cache and PostgreSQL database are available:
-
-```text
-http://localhost:5000/health
-```
-
-The endpoint returns an overall `healthy` or `degraded` status and the availability of each dependency.
-
----
-
-# Event Log Endpoint
-
-Open:
-
-```text
-http://localhost:5000/events
-```
-
-Example:
+Example after a miss followed by a hit:
 
 ```json
 [
@@ -404,168 +184,86 @@ Example:
 ]
 ```
 
-The event log records cache activity and helps visualise the application behaviour.
+Events are returned in oldest-to-newest order and the endpoint returns up to the latest 20. The dashboard displays the newest events first.
 
----
+## Stop and restart
 
-# Cache Expiration
-
-Products remain in Redis for:
-
-```text
-60 seconds
-```
-
-After 60 seconds Redis automatically removes the cached entry.
-
-The next request triggers:
-
-```text
-CACHE MISS
-```
-
-and the product is loaded again from PostgreSQL.
-
----
-
-# Rebuilding After Code Changes
-
-Whenever code changes are made:
-
-Stop containers:
+If `docker compose up --build` is running in the foreground, press **Ctrl+C** in that terminal. You can also stop and remove the containers and network from another terminal:
 
 ```bash
 docker compose down
 ```
 
-Rebuild and restart:
+Start again later with:
 
 ```bash
 docker compose up --build
 ```
 
----
+## Troubleshooting
 
-# Team Development Workflow
+### Docker is not running
 
-Pull latest changes:
+Start Docker Desktop, wait until it is ready, and retry `docker compose up --build`.
 
-```bash
-git pull
-```
+### The dashboard says a service is unavailable
 
-Add changes:
+PostgreSQL and Redis may still be starting. Check their status and logs:
 
 ```bash
-git add .
+docker compose ps
+docker compose logs db redis
 ```
 
-Create commit:
+Wait a moment and refresh the dashboard.
 
-```bash
-git commit -m "Description of changes"
-```
+### Port 5000 is already in use
 
-Push changes:
+Change the host-side port in `docker-compose.yml` from `"5000:5000"` to `"5001:5000"`, then restart the stack. Open **[http://localhost:5001](http://localhost:5001)** instead. The second port in the mapping must remain `5000`.
 
-```bash
-git push
-```
+### A query returns "Product not found"
 
----
+Use one of the sample IDs: `1`, `2`, or `3`. The API returns HTTP `404` for IDs not present in the database.
 
-# Demonstration Scenario
-
-The following demonstration can be used during the presentation.
-
-### Step 1
-
-Open:
+## Project structure
 
 ```text
-http://localhost:5000/product/1
+cache-aside-pattern-demo
+├── app
+│   ├── app.py
+│   ├── requirements.txt
+│   ├── static
+│   │   ├── app.js
+│   │   └── style.css
+│   └── templates
+│       └── index.html
+├── database
+│   └── init.sql
+├── Dockerfile
+├── docker-compose.yml
+└── README.md
 ```
 
-Result:
+## Technologies
 
-```text
-Source = Database
-```
-
-Explain:
-
-The cache is empty and PostgreSQL must provide the data.
-
----
-
-### Step 2
-
-Refresh the same page.
-
-Result:
-
-```text
-Source = Redis
-```
-
-Explain:
-
-The product already exists in Redis and PostgreSQL is bypassed.
-
----
-
-### Step 3
-
-Open:
-
-```text
-http://localhost:5000/stats
-```
-
-Show cache hit statistics.
-
----
-
-### Step 4
-
-Open:
-
-```text
-http://localhost:5000/events
-```
-
-Show cache activity logs.
-
----
-
-# Benefits Of The Cache Aside Pattern
-
-- Reduced database load
-- Faster response times
-- Better scalability
-- Improved user experience
-- Common enterprise architecture pattern
-
----
-
-# Technologies Used
-
-- Flask
+- Flask and Python
 - PostgreSQL
 - Redis
-- Docker
-- Docker Compose
-- HTML
-- CSS
-- JavaScript
-- GitHub
+- HTML, CSS, and JavaScript
+- Docker and Docker Compose
 
----
-
-# Authors
+## Authors
 
 Aleksandra Dimova | Patrick Ade | Noel Rieg
 
 Middleware Technology Project
 
-Cache Aside Pattern Demonstration
+## What happens when you run a query?
+
+The browser loads the dashboard from Flask and sends product requests to the Flask API. For each product request, Flask checks Redis using a key such as `product:1`.
+
+- **Cache hit:** Redis has the product, so Flask returns it without querying PostgreSQL.
+- **Cache miss:** Flask reads the product from PostgreSQL, stores it in Redis for 60 seconds, and returns it.
+- The dashboard displays which source served the product and refreshes the cache metrics and event list.
+
+That is the cache-aside pattern: the application checks and populates the cache, while PostgreSQL remains the persistent source of product data.
