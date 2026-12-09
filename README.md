@@ -550,6 +550,7 @@ Show cache activity logs.
 ---
 
 # Authors
+Aleksandra Dimova | Patrick Ade | Noel Rieg
 
 Middleware Technology Project
 
