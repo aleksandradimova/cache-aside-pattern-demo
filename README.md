@@ -252,11 +252,6 @@ cache-aside-pattern-demo
 - HTML, CSS, and JavaScript
 - Docker and Docker Compose
 
-## Authors
-
-Aleksandra Dimova | Patrick Ade | Noel Rieg
-
-Middleware Technology Project
 
 ## What happens when you run a query?
 
@@ -267,3 +262,9 @@ The browser loads the dashboard from Flask and sends product requests to the Fla
 - The dashboard displays which source served the product and refreshes the cache metrics and event list.
 
 That is the cache-aside pattern: the application checks and populates the cache, while PostgreSQL remains the persistent source of product data.
+
+## Authors
+
+Aleksandra Dimova | Patrick Ade | Noel Rieg
+
+Middleware Technology Project
