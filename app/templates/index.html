@@ -1,199 +1,230 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Cache Aside Dashboard</title>
-
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#0b1020">
+    <meta name="description" content="A live dashboard demonstrating the cache-aside pattern with Flask, Redis, and PostgreSQL.">
+    <title>Cacheflow — Cache-aside observability</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='app.js') }}" defer></script>
 </head>
-
 <body>
+    <div class="page-glow page-glow-one" aria-hidden="true"></div>
+    <div class="page-glow page-glow-two" aria-hidden="true"></div>
 
-<div class="bg bg1"></div>
-<div class="bg bg2"></div>
-<div class="bg bg3"></div>
+    <div class="app-shell">
+        <header class="topbar">
+            <a class="brand" href="/" aria-label="Cacheflow dashboard home">
+                <span class="brand-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                        <path d="M12 3.5 19 7.25v9.5L12 20.5l-7-3.75v-9.5L12 3.5Z" />
+                        <path d="m8.5 12 2.25 2.25L15.75 9" />
+                    </svg>
+                </span>
+                <span class="brand-copy">
+                    <strong>cacheflow</strong>
+                    <span>Middleware lab</span>
+                </span>
+            </a>
 
-<div class="dashboard">
-
-    <header>
-
-        <div>
-            <div class="logo">⚡</div>
-            <div>
-                <h1>Cache Aside Dashboard</h1>
-                <p>Redis • PostgreSQL • Flask • Docker</p>
+            <div class="topbar-meta">
+                <span class="environment-label">CACHE-ASIDE DEMO</span>
+                <span class="system-status" id="systemStatus" data-state="checking" role="status" aria-live="polite">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <span id="systemStatusText">Checking services</span>
+                </span>
             </div>
-        </div>
+        </header>
 
-        <div class="online">
-            ● Live System
-        </div>
-
-    </header>
-
-    <section class="hero">
-
-        <div>
-
-            <span class="tag">
-                Middleware Technology Project
-            </span>
-
-            <h2>
-                High-Performance<br>
-                Cache Aside Architecture
-            </h2>
-
-            <p>
-                Demonstrating enterprise-grade caching
-                with Redis and PostgreSQL inside a
-                Dockerized Middleware environment.
-            </p>
-
-        </div>
-
-        <div class="hero-glass">
-
-            <div class="metric">
-                <p>Cache Hit Rate</p>
-                <h3>92.4%</h3>
-            </div>
-
-            <div class="metric">
-                <p>Avg Response</p>
-                <h3>5ms</h3>
-            </div>
-
-        </div>
-
-    </section>
-
-    <section class="cards">
-
-        <div class="card">
-
-            <h3>Search Product</h3>
-
-            <input
-                id="productId"
-                type="number"
-                value="1">
-
-            <button onclick="loadProduct()">
-                Query Product
-            </button>
-
-        </div>
-
-        <div class="card">
-
-            <h3>Request Flow</h3>
-
-            <div class="architecture">
-
-                <div>Client</div>
-                <div>↓</div>
-                <div>Flask API</div>
-                <div>↓</div>
-
-                <div class="split">
-
-                    <span class="redis">
-                        Redis
-                    </span>
-
-                    <span class="postgres">
-                        PostgreSQL
-                    </span>
-
+        <main>
+            <section class="intro">
+                <div class="intro-copy">
+                    <p class="eyebrow"><span class="eyebrow-line"></span> LIVE SYSTEM OVERVIEW</p>
+                    <h1>Make every request<br><span>count.</span></h1>
+                    <p class="intro-description">
+                        Explore how Redis serves repeat requests while PostgreSQL remains the source of truth.
+                        Query a product and watch the cache-aside flow in real time.
+                    </p>
+                    <div class="technology-list" aria-label="Technology stack">
+                        <span><i class="technology-dot dot-flask"></i>Flask API</span>
+                        <span><i class="technology-dot dot-redis"></i>Redis</span>
+                        <span><i class="technology-dot dot-postgres"></i>PostgreSQL</span>
+                    </div>
                 </div>
 
-            </div>
+                <aside class="flow-card" aria-label="Cache-aside request flow">
+                    <div class="flow-card-heading">
+                        <span class="flow-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none">
+                                <path d="M5 7h14M5 12h9M5 17h14" />
+                                <circle cx="17" cy="12" r="2" />
+                            </svg>
+                        </span>
+                        <div>
+                            <p class="eyebrow">REQUEST LIFECYCLE</p>
+                            <h2>Cache-aside flow</h2>
+                        </div>
+                    </div>
+                    <div class="flow-steps">
+                        <div class="flow-step">
+                            <span class="flow-number">01</span>
+                            <span class="flow-node node-client">Client request</span>
+                        </div>
+                        <span class="flow-connector" aria-hidden="true"></span>
+                        <div class="flow-step">
+                            <span class="flow-number">02</span>
+                            <span class="flow-node node-redis">Check Redis cache</span>
+                        </div>
+                        <div class="flow-branches">
+                            <span class="branch branch-hit"><i></i> HIT · return cached data</span>
+                            <span class="branch branch-miss"><i></i> MISS · query PostgreSQL</span>
+                        </div>
+                        <span class="flow-connector flow-connector-short" aria-hidden="true"></span>
+                        <div class="flow-step">
+                            <span class="flow-number">03</span>
+                            <span class="flow-node node-database">Store result in cache</span>
+                        </div>
+                    </div>
+                    <p class="flow-footnote">Cached products expire after 60 seconds.</p>
+                </aside>
+            </section>
 
-        </div>
+            <section class="metrics-grid" aria-label="Live cache metrics">
+                <article class="metric-card metric-highlight">
+                    <div class="metric-topline">
+                        <span class="metric-label">Cache hit rate</span>
+                        <span class="metric-icon icon-violet" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none">
+                                <path d="M4.5 16.5 9 12l3 3 7.5-8" />
+                                <path d="M14.5 7H19v4.5" />
+                            </svg>
+                        </span>
+                    </div>
+                    <div class="metric-value-row">
+                        <strong class="metric-value" id="hitRateValue">—</strong>
+                        <span class="metric-caption">of product requests</span>
+                    </div>
+                    <div class="meter" role="progressbar" aria-label="Cache hit rate" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="hitRateMeter">
+                        <span id="hitRateBar"></span>
+                    </div>
+                </article>
 
-    </section>
+                <article class="metric-card">
+                    <div class="metric-topline">
+                        <span class="metric-label">Redis hits</span>
+                        <span class="metric-icon icon-green" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none">
+                                <path d="m5 12.5 4.5 4.5L19 7.5" />
+                            </svg>
+                        </span>
+                    </div>
+                    <strong class="metric-value" id="cacheHitsValue">—</strong>
+                    <span class="metric-caption">served directly from cache</span>
+                </article>
 
-    <section class="result-box" id="resultPanel">
+                <article class="metric-card">
+                    <div class="metric-topline">
+                        <span class="metric-label">Database reads</span>
+                        <span class="metric-icon icon-blue" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none">
+                                <ellipse cx="12" cy="5.5" rx="7.5" ry="3" />
+                                <path d="M4.5 5.5v6c0 1.65 3.36 3 7.5 3 1.2 0 2.34-.12 3.36-.34M4.5 11.5v6c0 1.66 3.36 3 7.5 3 1.43 0 2.77-.18 3.9-.5" />
+                                <path d="M19.5 14.5v5M17 17h5" />
+                            </svg>
+                        </span>
+                    </div>
+                    <strong class="metric-value" id="cacheMissesValue">—</strong>
+                    <span class="metric-caption">cache misses loaded from PostgreSQL</span>
+                </article>
 
-        <h3>Waiting for Request...</h3>
+                <article class="metric-card">
+                    <div class="metric-topline">
+                        <span class="metric-label">Total requests</span>
+                        <span class="metric-icon icon-amber" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none">
+                                <path d="M5 6.5h14M5 12h14M5 17.5h9" />
+                                <circle cx="18" cy="17.5" r="2" />
+                            </svg>
+                        </span>
+                    </div>
+                    <strong class="metric-value" id="totalRequestsValue">—</strong>
+                    <span class="metric-caption">product lookups since startup</span>
+                </article>
+            </section>
 
-    </section>
+            <section class="workspace-grid" aria-label="Product query and activity">
+                <article class="panel query-panel">
+                    <div class="panel-heading">
+                        <div>
+                            <p class="eyebrow">INTERACTIVE DEMO</p>
+                            <h2>Query a product</h2>
+                        </div>
+                        <span class="panel-index">01</span>
+                    </div>
+                    <p class="panel-description">The first lookup reads from PostgreSQL. Repeat it to see Redis take over.</p>
 
-</div>
+                    <form id="productForm" class="query-form">
+                        <label for="productId">Product ID</label>
+                        <div class="input-row">
+                            <span class="input-prefix" aria-hidden="true">#</span>
+                            <input id="productId" name="productId" type="number" min="1" step="1" value="1" required inputmode="numeric" autocomplete="off">
+                            <button class="query-button" id="queryButton" type="submit">
+                                <span id="queryButtonText">Run query</span>
+                                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                    <path d="M5 12h14M13 6l6 6-6 6" />
+                                </svg>
+                            </button>
+                        </div>
+                    </form>
 
-<script>
+                    <div class="quick-queries">
+                        <span>Try a product</span>
+                        <button type="button" class="quick-query" data-product-id="1">01 <span>Laptop</span></button>
+                        <button type="button" class="quick-query" data-product-id="2">02 <span>Phone</span></button>
+                        <button type="button" class="quick-query" data-product-id="3">03 <span>Monitor</span></button>
+                    </div>
 
-async function loadProduct(){
+                    <div class="result-card" id="resultPanel" role="status" aria-live="polite" aria-atomic="true">
+                        <div class="result-empty">
+                            <span class="result-empty-icon" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none">
+                                    <path d="M4.5 7.5 12 3.75l7.5 3.75v9L12 20.25 4.5 16.5v-9Z" />
+                                    <path d="m4.75 7.65 7.25 3.6 7.25-3.6M12 11.25v8.5" />
+                                </svg>
+                            </span>
+                            <div>
+                                <strong>Ready when you are</strong>
+                                <p>Run a product query to inspect the response and its source.</p>
+                            </div>
+                        </div>
+                    </div>
+                </article>
 
-    const id =
-        document.getElementById("productId").value;
+                <article class="panel activity-panel">
+                    <div class="panel-heading">
+                        <div>
+                            <p class="eyebrow">SYSTEM TRACE</p>
+                            <h2>Recent activity</h2>
+                        </div>
+                        <span class="live-label"><span></span> LIVE</span>
+                    </div>
+                    <p class="panel-description">Cache events update automatically as requests move through the system.</p>
+                    <ol class="activity-list" id="eventList" aria-live="polite" aria-relevant="additions text">
+                        <li class="activity-empty">Waiting for cache activity…</li>
+                    </ol>
+                    <div class="activity-footer">
+                        <span class="activity-pulse" aria-hidden="true"></span>
+                        <span>Refreshing every 5 seconds</span>
+                    </div>
+                </article>
+            </section>
 
-    const start =
-        performance.now();
-
-    const response =
-        await fetch(`/product/${id}`);
-
-    const data =
-        await response.json();
-
-    const end =
-        performance.now();
-
-    const time =
-        (end-start).toFixed(2);
-
-    document.getElementById("resultPanel").innerHTML=`
-
-        <div class="response-header">
-
-            <h2>${data.product.name}</h2>
-
-            <span class="${
-                data.source==='redis'
-                ? 'redis-badge'
-                : 'db-badge'
-            }">
-
-                ${data.source.toUpperCase()}
-
-            </span>
-
-        </div>
-
-        <div class="grid">
-
-            <div>
-
-                <label>ID</label>
-
-                <h3>${data.product.id}</h3>
-
-            </div>
-
-            <div>
-
-                <label>Price</label>
-
-                <h3>€${data.product.price}</h3>
-
-            </div>
-
-            <div>
-
-                <label>Response Time</label>
-
-                <h3>${time} ms</h3>
-
-            </div>
-
-        </div>
-    `;
-}
-
-</script>
-
+            <footer class="footer">
+                <span>Cacheflow <span class="footer-separator">/</span> Cache-aside pattern</span>
+                <span>Flask <i></i> Redis <i></i> PostgreSQL</span>
+            </footer>
+        </main>
+    </div>
 </body>
 </html>

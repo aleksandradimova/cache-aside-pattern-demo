@@ -155,6 +155,7 @@ cache-aside-pattern-demo
 │   │   └── index.html
 │   │
 │   └── static
+│       ├── app.js
 │       └── style.css
 │
 ├── database
@@ -373,6 +374,18 @@ Example:
 
 ---
 
+# Health Endpoint
+
+The dashboard checks whether the Redis cache and PostgreSQL database are available:
+
+```text
+http://localhost:5000/health
+```
+
+The endpoint returns an overall `healthy` or `degraded` status and the availability of each dependency.
+
+---
+
 # Event Log Endpoint
 
 Open:
@@ -550,6 +563,7 @@ Show cache activity logs.
 ---
 
 # Authors
+
 Aleksandra Dimova | Patrick Ade | Noel Rieg
 
 Middleware Technology Project
