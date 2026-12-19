@@ -854,6 +854,12 @@ h1 span {
     letter-spacing: -0.02em;
 }
 
+.result-instance {
+    color: var(--quiet);
+    font-family: "DM Mono", Consolas, monospace;
+    font-size: 9px;
+}
+
 .result-latency.database {
     color: var(--blue);
 }

@@ -6,28 +6,37 @@ A Dockerized Flask application that demonstrates the **cache-aside pattern** wit
 
 ```mermaid
 flowchart LR
-    user(["Browser<br/>dashboard UI"])
+    user(["Browser / curl<br/>dashboard UI"])
 
     subgraph compose["Docker Compose (default bridge network)"]
         direction LR
-        app["<b>app</b><br/>Flask + Python 3.12<br/>built from ./Dockerfile<br/>:5000"]
-        redis[("<b>redis</b><br/>redis:7.4.12<br/>cache, TTL 60 s<br/>:6379 (internal only)")]
-        db[("<b>db</b><br/>postgres:16.16<br/>source of truth<br/>:5432 (internal only)")]
+        proxy["<b>proxy</b><br/>traefik:v3.6.25<br/>load balancer, round robin<br/>:80 → host 8000<br/>dashboard :8080"]
+        subgraph replicas["app × 2 (deploy.replicas: 2)"]
+            app1["<b>app</b> replica 1<br/>Flask + Python 3.12<br/>:5000 (internal)"]
+            app2["<b>app</b> replica 2<br/>Flask + Python 3.12<br/>:5000 (internal)"]
+        end
+        redis[("<b>redis</b><br/>redis:7.4.12<br/>shared cache, TTL 60 s<br/>stats + events<br/>:6379 (internal)")]
+        db[("<b>db</b><br/>postgres:16.16<br/>source of truth<br/>:5432 (internal)")]
         init[/"database/init.sql<br/>(bind mount)"/]
         vol[("pgdata<br/>named volume")]
+        sock[/"Docker socket<br/>(read-only)"/]
     end
 
-    user -- "HTTP: /, GET + PUT /product/&lt;id&gt;,<br/>/stats, /events, /health" --> app
-    app -- "1. GET product:&lt;id&gt;<br/>3. SETEX product:&lt;id&gt; 60<br/>(RESP over TCP, 1 s timeout)" --> redis
-    app -- "2. on miss: SELECT ... WHERE id = %s<br/>(PostgreSQL wire protocol, psycopg2)" --> db
+    user -- "HTTP :8000<br/>GET /, GET + PUT /product/&lt;id&gt;,<br/>/stats, /events, /health" --> proxy
+    proxy -- "HTTP :5000" --> app1
+    proxy -- "HTTP :5000" --> app2
+    app1 & app2 -- "RESP over TCP :6379<br/>GET / SETEX / DEL product:&lt;id&gt;<br/>INCR stats, LPUSH events" --> redis
+    app1 & app2 -- "PostgreSQL wire protocol :5432<br/>SELECT on miss, UPDATE on write" --> db
+    sock -. "discovers app containers<br/>(labels)" .-> proxy
     init -. "runs on first start<br/>(empty volume only)" .-> db
     db --- vol
 ```
 
-- **app** is the only custom container. It serves the dashboard and the REST API, and it implements the cache-aside logic: it reads from Redis first, falls back to PostgreSQL on a miss, and writes the result back to Redis. The hit/miss counters and the event log are also kept in Redis, so every app instance sees the same numbers.
+- **proxy** (Traefik) is the only entry point. It finds the app containers through the Docker API (labels `traefik.enable=true`) and spreads requests over both replicas (round robin). It only routes to containers that are healthy.
+- **app** is the only custom container, and it runs as **2 replicas**. Each replica answers with its `instance` (container hostname), so you can see which one served a request. It serves the dashboard and the REST API, and it implements the cache-aside logic: it reads from Redis first, falls back to PostgreSQL on a miss, and writes the result back to Redis. The hit/miss counters and the event log are also kept in Redis, so both replicas see the same numbers. A product cached by replica 1 is a hit for replica 2. The container health check calls `GET /live` (process is up), not `/health`, so a Redis outage does not take the replicas out of rotation.
 - **redis** is a shared, in-memory cache. If it fails, nothing is lost and the app keeps answering from PostgreSQL. The app uses 1 s timeouts and no automatic retries for Redis, so a Redis outage costs only a few milliseconds per request.
 - **db** stores the product data. On its first start it runs `database/init.sql` to create the sample data.
-- The containers reach each other by service name (`redis`, `db`) through Docker Compose's internal DNS. Only the app port is published on the host; PostgreSQL and Redis are reachable only inside the Compose network.
+- The containers reach each other by service name (`redis`, `db`) through Docker Compose's internal DNS. Only the proxy is published on the host (`8000`, plus the optional Traefik dashboard on `8080`). The app replicas, PostgreSQL and Redis are reachable only inside the Compose network.
 - PostgreSQL stores its data in the named volume `pgdata`, so data survives `docker compose down`. `docker compose down -v` deletes the volume.
 - `app` waits until `db` is **healthy** (`pg_isready`). It only waits for `redis` to be **started**, because the app works without Redis (just without caching).
 
@@ -68,13 +77,13 @@ The first run can take a little while as Docker downloads images and installs th
 docker compose ps
 ```
 
-You should see the `app`, `db`, and `redis` services with a running/up status. The dashboard checks both dependencies; its status may briefly show as degraded while PostgreSQL and Redis start.
+You should see `proxy`, two `app` containers (`app-1`, `app-2`), `db` and `redis` with a running/up status; `app`, `db` and `redis` should become `healthy`. The dashboard checks both dependencies; its status may briefly show as degraded while PostgreSQL and Redis start.
 
 Open the dashboard:
 
-**[http://localhost:5000](http://localhost:5000)**
+**[http://localhost:8000](http://localhost:8000)**
 
-The dashboard is served by Flask. Do not open `app/templates/index.html` directly in a browser; its template and API requests need the Flask server.
+The dashboard is served by Flask through the Traefik proxy. Do not open `app/templates/index.html` directly in a browser; its template and API requests need the Flask server.
 
 To run the services in the background instead:
 
@@ -104,19 +113,23 @@ The database is initialized with these sample products:
 3. Run the same query again. It should show **Redis cache** as its source and a response time of about **1 ms**; PostgreSQL is not queried on a cache hit.
 4. Try IDs `2` and `3` to see the same flow for the other sample products.
 
-The dashboard refreshes its metrics and activity automatically. The hit/miss counters and the event log are stored in Redis (`stats:hits`, `stats:misses`, `events`), so they survive an app restart and would be shared by several app instances. If Redis is down, the dashboard shows "Statistics unavailable" while product lookups keep working.
+The dashboard refreshes its metrics and activity automatically. The hit/miss counters and the event log are stored in Redis (`stats:hits`, `stats:misses`, `events`), so they survive an app restart and are shared by both app replicas. If Redis is down, the dashboard shows "Statistics unavailable" while product lookups keep working.
 
-If product `1` is already cached, its first lookup will come from Redis instead. To force a fresh demonstration, restart Redis and wait for the service status to recover:
+Below the source, the result shows the **instance** that answered. Run the same query a few times: the instance alternates between the two replicas, and both serve the product from Redis, because the cache is shared.
+
+If product `1` is already cached, its first lookup will come from Redis instead. To force a fresh demonstration, delete the cached entry:
 
 ```bash
-docker compose restart redis
+docker compose exec redis redis-cli DEL product:1
 ```
+
+(Restarting Redis does not clear the cache: Redis saves a snapshot to disk when it shuts down and loads it again on start.)
 
 Cached product entries expire after **60 seconds**.
 
 ## API examples
 
-These endpoints are also available directly at `http://localhost:5000`.
+These endpoints are also available directly at `http://localhost:8000` (through Traefik; each request can be answered by either replica).
 
 ### Look up a product
 
@@ -146,7 +159,7 @@ Example response on a cache miss (the response time varies):
 `instance` is the hostname of the app container that answered (Docker uses the short container ID). `response_time_ms` is the time spent in the backend. A miss takes about 500 ms, because every database read waits `DB_DELAY_MS` (simulated slow query, `SELECT pg_sleep(0.5)` in PostgreSQL). Repeating the request within 60 seconds should return `"source": "redis"` with the same product in about 1 ms:
 
 ```bash
-curl -s localhost:5000/product/1 | jq .response_time_ms
+curl -s localhost:8000/product/1 | jq .response_time_ms
 ``` The browser dashboard shows the product, its source, backend response time, and total round-trip time.
 
 A product ID that is not in the sample data, such as `/product/99`, returns HTTP `404`:
@@ -163,7 +176,7 @@ Request (change `price` and/or `stock`):
 
 ```bash
 curl -s -X PUT -H 'Content-Type: application/json' \
-  -d '{"price": 899.99}' localhost:5000/product/1
+  -d '{"price": 899.99}' localhost:8000/product/1
 ```
 
 Response:
@@ -222,6 +235,14 @@ If Redis is unavailable, `/stats` and `/events` return HTTP `503`:
 }
 ```
 
+### Liveness (used by the container health check)
+
+```text
+GET /live
+```
+
+Always returns HTTP `200` with `{"status": "alive", "instance": "..."}` as long as the Flask process is running. Docker uses it for the `app` health check, and Traefik only routes to healthy containers. It deliberately does not check Redis or PostgreSQL (see `/health`).
+
 ### Check service health
 
 Request:
@@ -243,7 +264,7 @@ When both dependencies are reachable, the endpoint returns HTTP `200`:
 }
 ```
 
-If Redis or PostgreSQL is unavailable, the endpoint returns HTTP `503` and reports the unavailable dependency. The dashboard also displays this state. Product lookups can still read from PostgreSQL when Redis is unavailable, but caching will not be available until Redis recovers.
+If Redis or PostgreSQL is unavailable, the endpoint returns HTTP `503` and reports the unavailable dependency. `/health` is for the dashboard and for people; it is **not** used as the container health check, because then a Redis outage would mark all replicas unhealthy and Traefik would stop sending them traffic. The dashboard also displays this state. Product lookups can still read from PostgreSQL when Redis is unavailable, but caching will not be available until Redis recovers.
 
 ### View cache events
 
@@ -280,7 +301,7 @@ cp .env.example .env
 | `POSTGRES_DB` | `shop` | db, app | Database name |
 | `POSTGRES_USER` | `admin` | db, app | Database user |
 | `POSTGRES_PASSWORD` | `secret` | db, app | Database password (demo only) |
-| `APP_PORT` | `5000` | app | Host port of the dashboard and API |
+| `APP_PORT` | `8000` | proxy | Host port of the proxy, i.e. of the dashboard and API |
 | `INVALIDATE_ON_WRITE` | `true` | app | Delete the cached product after a write. Set to `false` to see stale data until the TTL expires (experiment). |
 | `DB_DELAY_MS` | `500` (code default `0`) | app | Artificial delay in ms for every product read from PostgreSQL. Makes a cache miss visibly slower than a hit. Invalid values fall back to `0` with a warning in the log. |
 
@@ -329,15 +350,19 @@ docker compose logs db redis
 
 Wait a moment and refresh the dashboard.
 
-### Port 5000 is already in use
+### Port 8000 is already in use
 
-On macOS, the AirPlay Receiver often uses port 5000. Start the stack on another host port instead:
+Start the stack on another host port instead:
 
 ```bash
-APP_PORT=5001 docker compose up --build
+APP_PORT=8001 docker compose up --build
 ```
 
-Then open **[http://localhost:5001](http://localhost:5001)**. You can also put `APP_PORT=5001` into a `.env` file (see below).
+Then open **[http://localhost:8001](http://localhost:8001)**. You can also put `APP_PORT=8001` into a `.env` file (see "Configuration"). If port `8080` is taken, remove the optional `"8080:8080"` line from the `proxy` service; only the Traefik dashboard needs it.
+
+### `404 page not found` or `Bad Gateway` right after starting
+
+Traefik only routes to app containers that are `healthy`. Wait a few seconds until `docker compose ps` shows both `app` containers as `healthy`, then reload.
 
 ### I changed `init.sql` but the data did not change
 

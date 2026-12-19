@@ -45,6 +45,17 @@ def home():
     return render_template("index.html")
 
 
+@app.route("/live")
+def live():
+    """Liveness only: the process is up and can answer HTTP.
+
+    Used by the container health check. It does NOT check Redis or PostgreSQL:
+    if Redis is down, /health returns 503, and using that as the health check would
+    make Docker mark every replica unhealthy and Traefik would stop routing to all of them.
+    """
+    return jsonify({"status": "alive", "instance": stats.INSTANCE})
+
+
 @app.route("/health")
 def health():
     services = {"redis": "available", "database": "available"}

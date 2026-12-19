@@ -1,10 +1,43 @@
 services:
 
+  proxy:
+    # Reverse proxy and load balancer in front of the app replicas (round robin).
+    image: traefik:v3.6.25
+    command:
+      - --providers.docker=true
+      # Only route to containers that opt in with the label traefik.enable=true.
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      # Traefik dashboard on :8080 (read-only overview, demo only).
+      - --api.insecure=true
+    ports:
+      # The only port needed for the demo (dashboard + API).
+      - "${APP_PORT:-8000}:80"
+      # Optional: Traefik dashboard.
+      - "8080:8080"
+    volumes:
+      # Traefik discovers the app containers through the Docker API (read-only).
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
   app:
     build: .
-    ports:
-      # Host port is configurable (e.g. APP_PORT=5001 if 5000 is taken by macOS AirPlay).
-      - "${APP_PORT:-5000}:5000"
+    # No ports: two replicas can't share one host port. Traffic comes through the proxy.
+    deploy:
+      replicas: 2
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.app.rule=PathPrefix(`/`)
+      - traefik.http.routers.app.entrypoints=web
+      - traefik.http.services.app.loadbalancer.server.port=5000
+    healthcheck:
+      # Liveness only (/live), NOT /health: /health is 503 when Redis is down, which would
+      # mark all replicas unhealthy and Traefik would stop routing to them.
+      # curl is not installed in python:3.12-slim, so use Python itself.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/live', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
     environment:
       DB_HOST: db
       REDIS_HOST: redis
