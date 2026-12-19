@@ -1,6 +1,21 @@
 # Cache Aside Pattern Demo
 
-A Dockerized Flask application that demonstrates the **cache-aside pattern** with Redis and PostgreSQL. Use the dashboard to look up sample products and see whether each response came from the cache or the database.
+A Dockerized Flask application that demonstrates the **cache-aside pattern** with Redis and PostgreSQL, running as two replicas behind a Traefik load balancer. Use the dashboard to look up and update sample products and see whether each response came from the cache or the database, and which replica answered.
+
+**Quick start:** `docker compose up --build`, then open **[http://localhost:8000](http://localhost:8000)**. The step-by-step demo is in [Demo: step by step](#demo-step-by-step).
+
+## What this demonstrates and why we chose it
+
+**The problem.** Reading from the database on every request costs time and puts load on the database, even when the same data is read again and again. In this demo every database read is made artificially slow (about 500 ms, `DB_DELAY_MS`) to stand in for an expensive query or a busy database.
+
+**The idea: cache-aside.** The application checks Redis first. On a miss it reads PostgreSQL and stores the result in Redis with a time to live (TTL) of 60 s. PostgreSQL stays the source of truth; the cache only holds copies. In the demo you can observe:
+
+- **Lower latency and fewer database reads:** a miss takes about 500 ms, a hit about 1 ms, and the hit rate in `/stats` goes up.
+- **A shared cache across replicas:** two app replicas run behind Traefik. A product cached by one replica is a hit for the other one, and the hit/miss statistics are shared too, because they live in Redis instead of process memory.
+- **Invalidation on write:** `PUT /product/<id>` updates PostgreSQL first and then deletes the cached copy, so the next read loads the new value. With invalidation switched off you can see **stale data** until the TTL expires.
+- **Graceful degradation:** if Redis fails, the app keeps answering from PostgreSQL (slower, no caching) and recovers by itself when Redis is back. If one replica fails, Traefik sends requests to the other one. If PostgreSQL fails, products that are still cached keep being served until their TTL runs out.
+
+**Why we chose this topic.** TODO(team): two or three sentences in your own words on why the group picked caching / cache-aside (to be written or confirmed by Aleksandra, Patrick and Noel).
 
 ## Architecture
 
@@ -65,7 +80,7 @@ Run the following commands from the project root (the directory containing `dock
 
 ## Start the application
 
-Build the Flask image and start Flask, PostgreSQL, and Redis:
+Build the Flask image and start Traefik, two Flask replicas, PostgreSQL, and Redis:
 
 ```bash
 docker compose up --build
@@ -98,6 +113,15 @@ To follow the Flask logs in background mode:
 docker compose logs -f app
 ```
 
+## Ports
+
+| Host port | Service | Needed? | Purpose |
+|---:|---|---|---|
+| `8000` | proxy (Traefik) | **required** | Dashboard and API (forwarded to the two app replicas) |
+| `8080` | proxy (Traefik) | optional | Traefik dashboard (routers, services, healthy replicas) at [http://localhost:8080](http://localhost:8080) |
+
+Nothing else needs to be open. The app replicas (5000), PostgreSQL (5432) and Redis (6379) are only reachable inside the Compose network; use `docker compose exec` to inspect them (see [Inspect the database and cache](#inspect-the-database-and-cache)). The host port `8000` can be changed with `APP_PORT`.
+
 ## Try the dashboard
 
 The database is initialized with these sample products:
@@ -108,10 +132,13 @@ The database is initialized with these sample products:
 | 2 | Phone | Electronics | €600.00 | 25 |
 | 3 | Monitor | Electronics | €300.00 | 10 |
 
+Changes made with `PUT /product/<id>` or the update form are stored in the `pgdata` volume and survive restarts. `docker compose down -v` resets the data to these values.
+
 1. In the dashboard's **Query a product** panel, enter `1` and select **Run query**.
 2. The first lookup for that product should show **PostgreSQL** as its source and a response time of about **500 ms**. The activity panel records a cache miss followed by storing the product in Redis.
 3. Run the same query again. It should show **Redis cache** as its source and a response time of about **1 ms**; PostgreSQL is not queried on a cache hit.
 4. Try IDs `2` and `3` to see the same flow for the other sample products.
+5. Use **Update a product** to change a price. The next query for that product reads PostgreSQL again and shows the new price.
 
 The dashboard refreshes its metrics and activity automatically. The hit/miss counters and the event log are stored in Redis (`stats:hits`, `stats:misses`, `events`), so they survive an app restart and are shared by both app replicas. If Redis is down, the dashboard shows "Statistics unavailable" while product lookups keep working.
 
@@ -126,6 +153,189 @@ docker compose exec redis redis-cli DEL product:1
 (Restarting Redis does not clear the cache: Redis saves a snapshot to disk when it shuts down and loads it again on start.)
 
 Cached product entries expire after **60 seconds**.
+
+## Demo: step by step
+
+Each step has a command and the result you should see. The commands use [`jq`](https://jqlang.org/) to shorten the JSON; without `jq`, drop the `| jq …` part and read the full response. Instance IDs and times differ on your machine. Run everything from the project root, and keep the dashboard ([http://localhost:8000](http://localhost:8000)) open next to the terminal to watch the metrics and the activity list.
+
+**Start from a clean state** and wait until `app`, `db` and `redis` show `(healthy)`:
+
+```bash
+docker compose down -v
+docker compose up --build -d
+docker compose ps
+```
+
+### 1. Cache miss vs. cache hit
+
+```bash
+curl -s localhost:8000/product/1 | jq -c '{source, instance, response_time_ms}'
+curl -s localhost:8000/product/1 | jq -c '{source, instance, response_time_ms}'
+curl -s localhost:8000/stats
+```
+
+Expected: the first lookup is a miss from PostgreSQL (about 500 ms), the second a hit from Redis (about 1 ms):
+
+```text
+{"source":"database","instance":"7f682d9b9c3b","response_time_ms":517.07}
+{"source":"redis","instance":"232c661b471d","response_time_ms":1.93}
+{"cache_hits":1,"cache_misses":1,"hit_rate":50.0,"total_requests":2}
+```
+
+### 2. Shared cache across replicas
+
+```bash
+for i in 1 2 3 4; do curl -s localhost:8000/product/1 | jq -c '{source, instance}'; done
+```
+
+Expected: `instance` alternates between the two replicas (Traefik round robin), and **both** answer from Redis. The entry stored by one replica is a hit for the other:
+
+```text
+{"source":"redis","instance":"232c661b471d"}
+{"source":"redis","instance":"7f682d9b9c3b"}
+{"source":"redis","instance":"232c661b471d"}
+{"source":"redis","instance":"7f682d9b9c3b"}
+```
+
+The dashboard's **Total requests** and **Hit rate** count the requests of both replicas.
+
+### 3. Expiry (TTL)
+
+```bash
+docker compose exec redis redis-cli TTL product:1
+```
+
+Expected: the number of seconds the entry has left (at most `60`). When the TTL has run out, `TTL` returns `-2` (key does not exist), and the next lookup is a miss again:
+
+```bash
+curl -s localhost:8000/product/1 | jq -c '{source, response_time_ms}'
+```
+
+```text
+{"source":"database","response_time_ms":512.13}
+```
+
+To skip the wait, delete the entry instead: `docker compose exec redis redis-cli DEL product:1`.
+
+### 4. Invalidation on write
+
+```bash
+curl -s localhost:8000/product/1 | jq -c '{source, price: .product.price}'
+curl -s -X PUT -H 'Content-Type: application/json' -d '{"price": 899}' localhost:8000/product/1 \
+  | jq -c '{cache_invalidated, price: .product.price}'
+curl -s localhost:8000/product/1 | jq -c '{source, price: .product.price}'
+curl -s localhost:8000/product/1 | jq -c '{source, price: .product.price}'
+```
+
+Expected: the write updates PostgreSQL and deletes the cache entry. The next lookup is a miss with the **new** price, the one after that a hit with the new price:
+
+```text
+{"source":"redis","price":1000.0}
+{"cache_invalidated":true,"price":899.0}
+{"source":"database","price":899.0}
+{"source":"redis","price":899.0}
+```
+
+You can do the same with the **Update a product** form in the dashboard; the activity list shows `CACHE INVALIDATED`.
+
+### 5. Stale data without invalidation
+
+Restart the app replicas with invalidation switched off, then wait until they are `(healthy)` again (`docker compose ps`):
+
+```bash
+INVALIDATE_ON_WRITE=false docker compose up -d
+```
+
+```bash
+curl -s localhost:8000/product/2 | jq -c '{source, price: .product.price}'
+curl -s localhost:8000/product/2 | jq -c '{source, price: .product.price}'
+curl -s -X PUT -H 'Content-Type: application/json' -d '{"price": 499}' localhost:8000/product/2 \
+  | jq -c '{cache_invalidated, warning, price: .product.price}'
+curl -s localhost:8000/product/2 | jq -c '{source, price: .product.price}'
+```
+
+Expected: PostgreSQL now has `499`, but the cache still serves the **old** price `600` until the TTL runs out (check with `docker compose exec redis redis-cli TTL product:2`). After that, the next lookup is a miss that returns `499`:
+
+```text
+{"source":"database","price":600.0}
+{"source":"redis","price":600.0}
+{"cache_invalidated":false,"warning":"INVALIDATE_ON_WRITE is off: the cache may serve the old value for up to 60 s.","price":499.0}
+{"source":"redis","price":600.0}
+```
+
+Switch invalidation back on (the default) before you continue:
+
+```bash
+docker compose up -d
+```
+
+### 6. Redis failure and recovery
+
+```bash
+docker compose stop redis
+curl -s localhost:8000/product/3 | jq -c '{source, instance, response_time_ms}'
+curl -s localhost:8000/product/3 | jq -c '{source, instance, response_time_ms}'
+curl -s -w ' HTTP %{http_code}\n' localhost:8000/health
+```
+
+Expected: lookups still work, but every one is a slow `database` read on both replicas; `/health` returns `503`. The dashboard shows "redis unavailable" and "Statistics unavailable". The replicas stay `(healthy)` in `docker compose ps`, because their health check (`/live`) does not depend on Redis:
+
+```text
+{"source":"database","instance":"0b612b9b9640","response_time_ms":521.0}
+{"source":"database","instance":"722fc34b20be","response_time_ms":530.52}
+{"instance":"0b612b9b9640","services":{"database":"available","redis":"unavailable"},"status":"degraded"}
+ HTTP 503
+```
+
+Start Redis again. Caching resumes **without restarting the app**: the next lookup stores the product, the one after it is a hit, and `/health` is `200` again:
+
+```bash
+docker compose start redis
+curl -s localhost:8000/product/3 | jq -c '{source, instance}'
+curl -s localhost:8000/product/3 | jq -c '{source, instance}'
+```
+
+### 7. Replica failure
+
+Stop one of the two app containers:
+
+```bash
+docker stop $(docker compose ps -q app | head -n 1)
+docker compose ps app
+for i in 1 2 3 4; do curl -s localhost:8000/product/3 | jq -c '{source, instance}'; done
+```
+
+Expected: only one replica is listed as running, and all requests are answered by it (same `instance` every time). Traefik removes the stopped container from rotation. If a request happens to hit the replica in the moment it dies, Traefik retries it on the other replica (it then takes about 1 s). Bring the replica back with:
+
+```bash
+docker compose up -d
+```
+
+### 8. Database failure
+
+Make sure product 1 is cached and product 2 is not, then stop PostgreSQL:
+
+```bash
+curl -s localhost:8000/product/1 > /dev/null
+docker compose exec redis redis-cli DEL product:2
+docker compose stop db
+curl -s localhost:8000/product/1 | jq -c '{source, response_time_ms}'
+curl -s -w ' HTTP %{http_code}\n' localhost:8000/product/2
+```
+
+Expected: the cached product is still served from Redis (until its TTL runs out), the uncached one fails with `503`, and `/health` reports the database as unavailable:
+
+```text
+{"source":"redis","response_time_ms":0.53}
+{"error":"The product database is currently unavailable."}
+ HTTP 503
+```
+
+Start PostgreSQL again; lookups work again without restarting the app:
+
+```bash
+docker compose start db
+```
 
 ## API examples
 
@@ -427,6 +637,7 @@ cache-aside-pattern-demo
 - Flask and Python
 - PostgreSQL
 - Redis
+- Traefik (reverse proxy and load balancer)
 - HTML, CSS, and JavaScript
 - Docker and Docker Compose
 
