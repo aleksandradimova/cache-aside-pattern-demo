@@ -2,6 +2,31 @@
 
 A Dockerized Flask application that demonstrates the **cache-aside pattern** with Redis and PostgreSQL. Use the dashboard to look up sample products and see whether each response came from the cache or the database.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    user(["Browser<br/>dashboard UI"])
+
+    subgraph compose["Docker Compose (default bridge network)"]
+        direction LR
+        app["<b>app</b><br/>Flask + Python 3.12<br/>built from ./Dockerfile<br/>:5000"]
+        redis[("<b>redis</b><br/>redis:7<br/>cache, TTL 60 s<br/>:6379")]
+        db[("<b>db</b><br/>postgres:16<br/>source of truth<br/>:5432")]
+        init[/"database/init.sql<br/>(bind mount)"/]
+    end
+
+    user -- "HTTP: /, /product/&lt;id&gt;,<br/>/stats, /events, /health" --> app
+    app -- "1. GET product:&lt;id&gt;<br/>3. SETEX product:&lt;id&gt; 60<br/>(RESP over TCP, 1 s timeout)" --> redis
+    app -- "2. on miss: SELECT ... WHERE id = %s<br/>(PostgreSQL wire protocol, psycopg2)" --> db
+    init -. "runs on first start" .-> db
+```
+
+- **app** is the only custom container. It serves the dashboard and the REST API, and it implements the cache-aside logic: it reads from Redis first, falls back to PostgreSQL on a miss, and writes the result back to Redis.
+- **redis** is a shared, in-memory cache. If it fails, nothing is lost and the app keeps answering from PostgreSQL.
+- **db** stores the product data. On its first start it runs `database/init.sql` to create the sample data.
+- The containers reach each other by service name (`redis`, `db`) through Docker Compose's internal DNS.
+
 ## What you need
 
 - Docker Desktop, installed and running
