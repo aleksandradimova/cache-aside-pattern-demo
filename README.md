@@ -11,21 +11,25 @@ flowchart LR
     subgraph compose["Docker Compose (default bridge network)"]
         direction LR
         app["<b>app</b><br/>Flask + Python 3.12<br/>built from ./Dockerfile<br/>:5000"]
-        redis[("<b>redis</b><br/>redis:7<br/>cache, TTL 60 s<br/>:6379")]
-        db[("<b>db</b><br/>postgres:16<br/>source of truth<br/>:5432")]
+        redis[("<b>redis</b><br/>redis:7.4.12<br/>cache, TTL 60 s<br/>:6379 (internal only)")]
+        db[("<b>db</b><br/>postgres:16.16<br/>source of truth<br/>:5432 (internal only)")]
         init[/"database/init.sql<br/>(bind mount)"/]
+        vol[("pgdata<br/>named volume")]
     end
 
     user -- "HTTP: /, /product/&lt;id&gt;,<br/>/stats, /events, /health" --> app
     app -- "1. GET product:&lt;id&gt;<br/>3. SETEX product:&lt;id&gt; 60<br/>(RESP over TCP, 1 s timeout)" --> redis
     app -- "2. on miss: SELECT ... WHERE id = %s<br/>(PostgreSQL wire protocol, psycopg2)" --> db
-    init -. "runs on first start" .-> db
+    init -. "runs on first start<br/>(empty volume only)" .-> db
+    db --- vol
 ```
 
 - **app** is the only custom container. It serves the dashboard and the REST API, and it implements the cache-aside logic: it reads from Redis first, falls back to PostgreSQL on a miss, and writes the result back to Redis.
 - **redis** is a shared, in-memory cache. If it fails, nothing is lost and the app keeps answering from PostgreSQL.
 - **db** stores the product data. On its first start it runs `database/init.sql` to create the sample data.
-- The containers reach each other by service name (`redis`, `db`) through Docker Compose's internal DNS.
+- The containers reach each other by service name (`redis`, `db`) through Docker Compose's internal DNS. Only the app port is published on the host; PostgreSQL and Redis are reachable only inside the Compose network.
+- PostgreSQL stores its data in the named volume `pgdata`, so data survives `docker compose down`. `docker compose down -v` deletes the volume.
+- `app` waits until `db` is **healthy** (`pg_isready`). It only waits for `redis` to be **started**, because the app works without Redis (just without caching).
 
 ## What you need
 
@@ -211,6 +215,33 @@ Example after a miss followed by a hit:
 
 Events are returned in oldest-to-newest order and the endpoint returns up to the latest 20. The dashboard displays the newest events first.
 
+## Configuration
+
+All settings come from environment variables (twelve-factor app, factor III). Every variable has a working default in `docker-compose.yml`, so **no `.env` file is needed**. To override values, copy the example file and edit it:
+
+```bash
+cp .env.example .env
+```
+
+| Variable | Default | Used by | Purpose |
+|---|---|---|---|
+| `POSTGRES_DB` | `shop` | db, app | Database name |
+| `POSTGRES_USER` | `admin` | db, app | Database user |
+| `POSTGRES_PASSWORD` | `secret` | db, app | Database password (demo only) |
+| `APP_PORT` | `5000` | app | Host port of the dashboard and API |
+
+`DB_HOST=db` and `REDIS_HOST=redis` are set directly in `docker-compose.yml`, because they are the Compose service names. `.env` is listed in `.gitignore` and must never be committed. If you change the database credentials after the first start, run `docker compose down -v`, because PostgreSQL only applies them to an empty volume.
+
+## Inspect the database and cache
+
+PostgreSQL (5432) and Redis (6379) are not published on the host. Use `docker compose exec` instead:
+
+```bash
+docker compose exec db psql -U admin -d shop -c "SELECT * FROM products;"
+docker compose exec redis redis-cli KEYS 'product:*'
+docker compose exec redis redis-cli TTL product:1
+```
+
 ## Stop and restart
 
 If `docker compose up --build` is running in the foreground, press **Ctrl+C** in that terminal. You can also stop and remove the containers and network from another terminal:
@@ -218,6 +249,8 @@ If `docker compose up --build` is running in the foreground, press **Ctrl+C** in
 ```bash
 docker compose down
 ```
+
+The product data is kept in the `pgdata` volume. To also delete the data and start from `init.sql` again, use `docker compose down -v`.
 
 Start again later with:
 
@@ -244,7 +277,22 @@ Wait a moment and refresh the dashboard.
 
 ### Port 5000 is already in use
 
-Change the host-side port in `docker-compose.yml` from `"5000:5000"` to `"5001:5000"`, then restart the stack. Open **[http://localhost:5001](http://localhost:5001)** instead. The second port in the mapping must remain `5000`.
+On macOS, the AirPlay Receiver often uses port 5000. Start the stack on another host port instead:
+
+```bash
+APP_PORT=5001 docker compose up --build
+```
+
+Then open **[http://localhost:5001](http://localhost:5001)**. You can also put `APP_PORT=5001` into a `.env` file (see below).
+
+### I changed `init.sql` but the data did not change
+
+`init.sql` only runs when the `pgdata` volume is empty. Delete the volume and start again:
+
+```bash
+docker compose down -v
+docker compose up --build
+```
 
 ### A query returns "Product not found"
 
@@ -264,6 +312,7 @@ cache-aside-pattern-demo
 │       └── index.html
 ├── database
 │   └── init.sql
+├── .env.example
 ├── Dockerfile
 ├── docker-compose.yml
 └── README.md
