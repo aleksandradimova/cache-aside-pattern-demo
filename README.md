@@ -17,7 +17,7 @@ flowchart LR
         vol[("pgdata<br/>named volume")]
     end
 
-    user -- "HTTP: /, /product/&lt;id&gt;,<br/>/stats, /events, /health" --> app
+    user -- "HTTP: /, GET + PUT /product/&lt;id&gt;,<br/>/stats, /events, /health" --> app
     app -- "1. GET product:&lt;id&gt;<br/>3. SETEX product:&lt;id&gt; 60<br/>(RESP over TCP, 1 s timeout)" --> redis
     app -- "2. on miss: SELECT ... WHERE id = %s<br/>(PostgreSQL wire protocol, psycopg2)" --> db
     init -. "runs on first start<br/>(empty volume only)" .-> db
@@ -157,6 +157,42 @@ A product ID that is not in the sample data, such as `/product/99`, returns HTTP
 }
 ```
 
+### Update a product (write + cache invalidation)
+
+Request (change `price` and/or `stock`):
+
+```bash
+curl -s -X PUT -H 'Content-Type: application/json' \
+  -d '{"price": 899.99}' localhost:5000/product/1
+```
+
+Response:
+
+```json
+{
+  "cache_invalidated": true,
+  "instance": "87ae4839af63",
+  "product": { "id": 1, "name": "Laptop", "category": "Electronics", "price": 899.99, "stock": 15 }
+}
+```
+
+The app first updates PostgreSQL (and commits), then deletes `product:1` from Redis. The next `GET /product/1` is a miss and loads the new price from the database.
+
+- `price` must be a number between 0 and 1,000,000,000, `stock` an integer ≥ 0. Unknown fields or invalid values return HTTP `400`; an unknown product returns `404`; an unreachable database returns `503`.
+- If Redis is down, the write still succeeds. The response then contains `"cache_invalidated": false` and a `warning`. A stale entry can live at most until its TTL (60 s) runs out.
+- With `INVALIDATE_ON_WRITE=false`, the delete is skipped on purpose. The response contains a `warning`, and lookups keep returning the **old** cached value until the TTL expires. This is the stale-data experiment:
+
+  ```bash
+  INVALIDATE_ON_WRITE=false docker compose up -d
+  ```
+
+The dashboard has an **Update a product** form that sends this request.
+
+#### Why "update the database, then delete the key"?
+
+- **Database first, then delete.** If the app deleted the key first and then updated the database, a concurrent read could run in between: it misses, reads the **old** row from the database, and puts it back into the cache. The cache would then serve the old value until the TTL expires, even though the write is done. Deleting *after* the commit makes this window much smaller (it can still happen in rare timing cases, which is one reason the TTL is kept as a safety net).
+- **Delete instead of overwrite.** Deleting is simpler: the normal read path loads and caches the fresh value on the next request. Writing the new value into the cache from the write path could let two concurrent writers finish in a different order in Redis than in PostgreSQL, and the cache would keep the wrong value.
+
 ### View cache statistics
 
 Request:
@@ -227,6 +263,8 @@ Example after a miss followed by a hit:
 ]
 ```
 
+Other event types: `CACHE INVALIDATED`, `INVALIDATION SKIPPED` (with `INVALIDATE_ON_WRITE=false`), `INVALIDATION FAILED`, `CACHE UNAVAILABLE`, `CACHE WRITE FAILED` and `INVALID CACHE ENTRY`.
+
 Events are stored in a capped Redis list (`LPUSH` + `LTRIM`, newest 50 kept). They are returned in oldest-to-newest order and the endpoint returns up to the latest 20. Events that happen while Redis is down cannot be recorded; they only appear in the app logs (`docker compose logs app`). The dashboard displays the newest events first.
 
 ## Configuration
@@ -243,6 +281,7 @@ cp .env.example .env
 | `POSTGRES_USER` | `admin` | db, app | Database user |
 | `POSTGRES_PASSWORD` | `secret` | db, app | Database password (demo only) |
 | `APP_PORT` | `5000` | app | Host port of the dashboard and API |
+| `INVALIDATE_ON_WRITE` | `true` | app | Delete the cached product after a write. Set to `false` to see stale data until the TTL expires (experiment). |
 | `DB_DELAY_MS` | `500` (code default `0`) | app | Artificial delay in ms for every product read from PostgreSQL. Makes a cache miss visibly slower than a hit. Invalid values fall back to `0` with a warning in the log. |
 
 `DB_HOST=db` and `REDIS_HOST=redis` are set directly in `docker-compose.yml`, because they are the Compose service names. `.env` is listed in `.gitignore` and must never be committed. If you change the database credentials after the first start, run `docker compose down -v`, because PostgreSQL only applies them to an empty volume.
@@ -352,6 +391,8 @@ The browser loads the dashboard from Flask and sends product requests to the Fla
 - **Cache hit:** Redis has the product, so Flask returns it without querying PostgreSQL.
 - **Cache miss:** Flask reads the product from PostgreSQL (about 500 ms because of the simulated `DB_DELAY_MS`), stores it in Redis for 60 seconds, and returns it.
 - The dashboard displays which source served the product and refreshes the cache metrics and event list.
+
+- **Write:** `PUT /product/<id>` updates PostgreSQL first, then deletes `product:<id>` from Redis, so the next read loads the new value.
 
 That is the cache-aside pattern: the application checks and populates the cache, while PostgreSQL remains the persistent source of product data.
 

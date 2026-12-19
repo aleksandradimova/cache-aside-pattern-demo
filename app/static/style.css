@@ -647,6 +647,82 @@ h1 span {
     stroke-width: 1.7;
 }
 
+.update-form {
+    margin-top: 19px;
+    padding-top: 17px;
+    border-top: 1px solid var(--line);
+}
+
+.update-form h3 {
+    margin: 0;
+    color: #c4ccdc;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.update-form h3 span {
+    color: var(--quiet);
+    font-family: "DM Mono", Consolas, monospace;
+    font-size: 9px;
+    font-weight: 400;
+}
+
+.update-description {
+    margin: 6px 0 12px;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.5;
+}
+
+.update-fields {
+    display: grid;
+    grid-template-columns: 0.7fr 1fr 1fr auto;
+    align-items: end;
+    gap: 8px;
+}
+
+.update-fields label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    color: var(--quiet);
+    font-size: 9px;
+}
+
+.update-fields .input-row {
+    min-height: 37px;
+}
+
+.update-fields .input-row input {
+    height: 35px;
+}
+
+.update-button {
+    min-width: 76px;
+    height: 37px;
+    margin: 0;
+}
+
+.update-result {
+    min-height: 1.5em;
+    margin: 9px 0 0;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.5;
+}
+
+.update-result[data-state="success"] {
+    color: var(--green);
+}
+
+.update-result[data-state="warning"] {
+    color: var(--amber);
+}
+
+.update-result[data-state="error"] {
+    color: #f08787;
+}
+
 .quick-queries {
     display: flex;
     flex-wrap: wrap;
@@ -1003,6 +1079,10 @@ h1 span {
 }
 
 @media (max-width: 700px) {
+    .update-fields {
+        grid-template-columns: 1fr 1fr;
+    }
+
     .app-shell {
         width: min(100% - 36px, 560px);
     }

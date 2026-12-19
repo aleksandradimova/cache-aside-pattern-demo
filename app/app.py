@@ -1,9 +1,10 @@
 import logging
+import os
 import time
 
 import psycopg2
 import redis
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, render_template, request
 
 # Configure logging before importing our modules: db.py already logs at import time
 # (e.g. an invalid DB_DELAY_MS).
@@ -14,6 +15,25 @@ import db  # noqa: E402
 import stats  # noqa: E402
 
 app = Flask(__name__)
+
+
+def _read_bool_env(name, default):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    app.logger.warning("Invalid %s=%r, using %s", name, raw, default)
+    return default
+
+
+# Experiment switch: with false, writes do NOT delete the cached value, so stale
+# data is served until the TTL (cache.CACHE_TTL_SECONDS) expires.
+INVALIDATE_ON_WRITE = _read_bool_env("INVALIDATE_ON_WRITE", True)
+app.logger.info("INVALIDATE_ON_WRITE=%s", INVALIDATE_ON_WRITE)
 
 
 def elapsed_ms(start_time):
@@ -111,6 +131,77 @@ def get_product(product_id):
             "product": product,
         }
     )
+
+
+MAX_PRICE = 1_000_000_000
+MAX_STOCK = 2_147_483_647  # products.stock is a PostgreSQL INT
+
+
+def _validate_update(body):
+    """Return (price, stock, error). price/stock are None if not given."""
+    if not isinstance(body, dict):
+        return None, None, "Request body must be a JSON object."
+    unknown = set(body) - {"price", "stock"}
+    if unknown:
+        return None, None, f"Unknown field(s): {', '.join(sorted(unknown))}."
+    price, stock = body.get("price"), body.get("stock")
+    if price is None and stock is None:
+        return None, None, "Provide at least one of 'price' or 'stock'."
+    # bool is a subclass of int in Python, so exclude it explicitly. The range check also
+    # rejects NaN and Infinity, which Python's JSON parser accepts (NaN compares False).
+    if price is not None and (
+        isinstance(price, bool) or not isinstance(price, (int, float)) or not 0 <= price <= MAX_PRICE
+    ):
+        return None, None, f"'price' must be a number between 0 and {MAX_PRICE}."
+    if stock is not None and (
+        isinstance(stock, bool) or not isinstance(stock, int) or not 0 <= stock <= MAX_STOCK
+    ):
+        return None, None, f"'stock' must be an integer between 0 and {MAX_STOCK}."
+    return price, stock, None
+
+
+@app.route("/product/<int:product_id>", methods=["PUT"])
+def update_product(product_id):
+    cache_key = cache.product_key(product_id)
+    price, stock, error = _validate_update(request.get_json(silent=True))
+    if error:
+        return jsonify({"error": error}), 400
+
+    # 1. Write to the source of truth first (committed before we touch the cache).
+    try:
+        product = db.update_product(product_id, price=price, stock=stock)
+    except psycopg2.Error:
+        app.logger.exception("Database update failed for product %s", product_id)
+        return jsonify({"error": "The product database is currently unavailable."}), 503
+
+    if product is None:
+        return jsonify({"error": "Product not found."}), 404
+
+    body = {"product": product, "instance": stats.INSTANCE, "cache_invalidated": False}
+
+    # 2. Then delete the cached copy, so the next read is a miss and loads the new value.
+    if not INVALIDATE_ON_WRITE:
+        body["warning"] = (
+            f"INVALIDATE_ON_WRITE is off: the cache may serve the old value "
+            f"for up to {cache.CACHE_TTL_SECONDS} s."
+        )
+        stats.record_event(f"INVALIDATION SKIPPED -> {cache_key}")
+        return jsonify(body)
+
+    try:
+        cache.delete_product(product_id)
+        body["cache_invalidated"] = True
+        stats.record_event(f"CACHE INVALIDATED -> {cache_key}")
+    except redis.RedisError:
+        # The write itself succeeded. The TTL limits how long a stale entry can live.
+        app.logger.warning("Could not invalidate %s (Redis unavailable)", cache_key, exc_info=True)
+        body["warning"] = (
+            f"Saved, but the cache could not be invalidated (Redis unavailable). "
+            f"A cached old value may be served for up to {cache.CACHE_TTL_SECONDS} s."
+        )
+        stats.record_event(f"INVALIDATION FAILED -> {cache_key}")
+
+    return jsonify(body)
 
 
 STATS_UNAVAILABLE = {"error": "Statistics unavailable: Redis is not reachable."}

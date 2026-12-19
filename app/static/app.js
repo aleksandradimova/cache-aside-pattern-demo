@@ -72,6 +72,9 @@ function renderEventsUnavailable() {
 }
 
 function eventKind(message) {
+    if (message.includes("INVALIDATED") || message.includes("INVALIDATION SKIPPED")) {
+        return { kind: "invalid", marker: "×" };
+    }
     if (message.includes("CACHE HIT")) {
         return { kind: "hit", marker: "✓" };
     }
@@ -256,6 +259,69 @@ async function loadProduct(productId) {
         await refreshDashboard();
     }
 }
+
+const updateForm = document.getElementById("updateForm");
+const updateButton = document.getElementById("updateButton");
+const updateResult = document.getElementById("updateResult");
+
+function showUpdateResult(state, message) {
+    updateResult.dataset.state = state;
+    updateResult.textContent = message;
+}
+
+async function updateProduct(productId, changes) {
+    updateButton.disabled = true;
+    try {
+        const response = await fetch(`/product/${encodeURIComponent(productId)}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify(changes),
+        });
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+            throw new Error(data.error || `Update failed with status ${response.status}.`);
+        }
+
+        const { product } = data;
+        const summary = `Saved #${product.id} ${product.name}: price ${product.price}, stock ${product.stock}.`;
+        if (data.warning) {
+            showUpdateResult("warning", `${summary} ${data.warning}`);
+        } else {
+            showUpdateResult("success", `${summary} Cache entry deleted, the next lookup reads PostgreSQL.`);
+        }
+    } catch (error) {
+        showUpdateResult("error", error instanceof Error ? error.message : "An unexpected error occurred.");
+    } finally {
+        updateButton.disabled = false;
+        await refreshDashboard();
+    }
+}
+
+updateForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!updateForm.reportValidity()) {
+        return;
+    }
+
+    const productId = Number(document.getElementById("updateId").value);
+    const priceInput = document.getElementById("updatePrice").value;
+    const stockInput = document.getElementById("updateStock").value;
+    const changes = {};
+    if (priceInput !== "") {
+        changes.price = Number(priceInput);
+    }
+    if (stockInput !== "") {
+        changes.stock = Number(stockInput);
+    }
+
+    if (!Object.keys(changes).length) {
+        showUpdateResult("error", "Enter a new price and/or stock.");
+        return;
+    }
+
+    updateProduct(productId, changes);
+});
 
 productForm.addEventListener("submit", (event) => {
     event.preventDefault();
