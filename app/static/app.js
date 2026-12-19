@@ -178,7 +178,15 @@ function renderProduct(data, roundTripMs) {
     const fromCache = data.source === "redis";
     source.className = `source-badge${fromCache ? "" : " database"}`;
     source.textContent = fromCache ? "Redis cache" : "PostgreSQL";
-    heading.append(productName, source);
+    // Backend time next to the source: a hit takes a few ms, a miss pays DB_DELAY_MS.
+    const sourceBox = document.createElement("div");
+    const latency = document.createElement("strong");
+    sourceBox.className = "result-source";
+    latency.className = `result-latency${fromCache ? "" : " database"}`;
+    latency.textContent = `${Number(data.response_time_ms).toFixed(1)} ms`;
+    latency.title = "Backend response time (response_time_ms)";
+    sourceBox.append(source, latency);
+    heading.append(productName, sourceBox);
 
     details.className = "product-details";
     appendProductDetail(details, "Product ID", String(product.id));

@@ -11,6 +11,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-shop}
       POSTGRES_USER: ${POSTGRES_USER:-admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
+      # Artificial delay (ms) for each database read, so a cache miss is visibly slow.
+      DB_DELAY_MS: ${DB_DELAY_MS:-500}
     depends_on:
       db:
         condition: service_healthy

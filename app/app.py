@@ -5,11 +5,13 @@ import psycopg2
 import redis
 from flask import Flask, jsonify, render_template
 
-import cache
-import db
-import stats
-
+# Configure logging before importing our modules: db.py already logs at import time
+# (e.g. an invalid DB_DELAY_MS).
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+import cache  # noqa: E402
+import db  # noqa: E402
+import stats  # noqa: E402
 
 app = Flask(__name__)
 
