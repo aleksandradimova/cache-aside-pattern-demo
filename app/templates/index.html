@@ -90,6 +90,8 @@
                 </aside>
             </section>
 
+            <p class="stats-notice" id="statsNotice" role="status" hidden>Statistics unavailable: Redis is not reachable. Product lookups still work from PostgreSQL.</p>
+
             <section class="metrics-grid" aria-label="Live cache metrics">
                 <article class="metric-card metric-highlight">
                     <div class="metric-topline">
@@ -149,7 +151,7 @@
                         </span>
                     </div>
                     <strong class="metric-value" id="totalRequestsValue">—</strong>
-                    <span class="metric-caption">product lookups since startup</span>
+                    <span class="metric-caption">product lookups, shared by all instances</span>
                 </article>
             </section>
 

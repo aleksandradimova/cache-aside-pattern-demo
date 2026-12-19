@@ -406,6 +406,20 @@ h1 span {
     margin-bottom: 14px;
 }
 
+.stats-notice {
+    margin: 0 0 10px;
+    padding: 9px 13px;
+    border: 1px solid rgba(240, 135, 135, 0.35);
+    border-radius: 10px;
+    background: rgba(240, 135, 135, 0.08);
+    color: #f0a3a3;
+    font-size: 11px;
+}
+
+.stats-notice[hidden] {
+    display: none;
+}
+
 .metric-card {
     min-height: 139px;
     padding: 17px 18px;
