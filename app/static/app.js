@@ -188,7 +188,11 @@ function renderProduct(data, roundTripMs) {
     latency.className = `result-latency${fromCache ? "" : " database"}`;
     latency.textContent = `${Number(data.response_time_ms).toFixed(1)} ms`;
     latency.title = "Backend response time (response_time_ms)";
-    sourceBox.append(source, latency);
+    // Which app replica answered (container hostname). Alternates behind Traefik.
+    const instance = document.createElement("span");
+    instance.className = "result-instance";
+    instance.textContent = `instance ${data.instance || "unknown"}`;
+    sourceBox.append(source, latency, instance);
     heading.append(productName, sourceBox);
 
     details.className = "product-details";
@@ -204,11 +208,7 @@ function renderProduct(data, roundTripMs) {
     timingValue.textContent = `${Number(data.response_time_ms).toFixed(2)} ms`;
     roundTripLabel.textContent = "Round trip";
     roundTripValue.textContent = `${roundTripMs.toFixed(2)} ms`;
-    const instanceLabel = document.createElement("span");
-    const instanceValue = document.createElement("strong");
-    instanceLabel.textContent = "Instance";
-    instanceValue.textContent = data.instance || "unknown";
-    timing.append(timingLabel, timingValue, roundTripLabel, roundTripValue, instanceLabel, instanceValue);
+    timing.append(timingLabel, timingValue, roundTripLabel, roundTripValue);
 
     resultPanel.replaceChildren(heading, details, timing);
     resultPanel.dataset.state = "success";
