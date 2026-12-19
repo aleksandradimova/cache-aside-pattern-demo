@@ -1,8 +1,31 @@
 """PostgreSQL access: the source of truth for products."""
 from contextlib import closing
+import logging
 import os
 
 import psycopg2
+
+log = logging.getLogger(__name__)
+
+
+def _read_delay_seconds():
+    """Artificial delay for every product read, from DB_DELAY_MS (default 0).
+
+    Simulates a slow query so the benefit of the cache is visible.
+    Invalid values fall back to 0 with a warning.
+    """
+    raw = os.getenv("DB_DELAY_MS", "0")
+    try:
+        delay_ms = int(raw)
+        if delay_ms < 0:
+            raise ValueError
+    except ValueError:
+        log.warning("Invalid DB_DELAY_MS=%r, using 0", raw)
+        delay_ms = 0
+    return delay_ms / 1000
+
+
+DB_DELAY_SECONDS = _read_delay_seconds()
 
 
 def get_connection():
@@ -32,6 +55,10 @@ def fetch_product(product_id):
     """
     with closing(get_connection()) as conn:
         with conn.cursor() as cur:
+            if DB_DELAY_SECONDS:
+                # pg_sleep runs inside PostgreSQL, so the delay really occupies
+                # a database connection, like a slow query would.
+                cur.execute("SELECT pg_sleep(%s)", (DB_DELAY_SECONDS,))
             cur.execute(
                 "SELECT id, name, category, price, stock FROM products WHERE id = %s",
                 (product_id,),

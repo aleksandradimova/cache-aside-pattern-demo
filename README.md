@@ -100,8 +100,8 @@ The database is initialized with these sample products:
 | 3 | Monitor | Electronics | €300.00 | 10 |
 
 1. In the dashboard's **Query a product** panel, enter `1` and select **Run query**.
-2. The first lookup for that product should show **PostgreSQL** as its source. The activity panel records a cache miss followed by storing the product in Redis.
-3. Run the same query again. It should show **Redis cache** as its source; PostgreSQL is not queried on a cache hit.
+2. The first lookup for that product should show **PostgreSQL** as its source and a response time of about **500 ms**. The activity panel records a cache miss followed by storing the product in Redis.
+3. Run the same query again. It should show **Redis cache** as its source and a response time of about **1 ms**; PostgreSQL is not queried on a cache hit.
 4. Try IDs `2` and `3` to see the same flow for the other sample products.
 
 The dashboard refreshes its metrics and activity automatically. The hit/miss counters and the event log are stored in Redis (`stats:hits`, `stats:misses`, `events`), so they survive an app restart and would be shared by several app instances. If Redis is down, the dashboard shows "Statistics unavailable" while product lookups keep working.
@@ -132,7 +132,7 @@ Example response on a cache miss (the response time varies):
 {
   "source": "database",
   "instance": "0af5f6dc68f5",
-  "response_time_ms": 8.42,
+  "response_time_ms": 521.13,
   "product": {
     "id": 1,
     "name": "Laptop",
@@ -143,7 +143,11 @@ Example response on a cache miss (the response time varies):
 }
 ```
 
-`instance` is the hostname of the app container that answered (Docker uses the short container ID). Repeating the request within 60 seconds should return `"source": "redis"` with the same product. The browser dashboard shows the product, its source, backend response time, and total round-trip time.
+`instance` is the hostname of the app container that answered (Docker uses the short container ID). `response_time_ms` is the time spent in the backend. A miss takes about 500 ms, because every database read waits `DB_DELAY_MS` (simulated slow query, `SELECT pg_sleep(0.5)` in PostgreSQL). Repeating the request within 60 seconds should return `"source": "redis"` with the same product in about 1 ms:
+
+```bash
+curl -s localhost:5000/product/1 | jq .response_time_ms
+``` The browser dashboard shows the product, its source, backend response time, and total round-trip time.
 
 A product ID that is not in the sample data, such as `/product/99`, returns HTTP `404`:
 
@@ -239,6 +243,7 @@ cp .env.example .env
 | `POSTGRES_USER` | `admin` | db, app | Database user |
 | `POSTGRES_PASSWORD` | `secret` | db, app | Database password (demo only) |
 | `APP_PORT` | `5000` | app | Host port of the dashboard and API |
+| `DB_DELAY_MS` | `500` (code default `0`) | app | Artificial delay in ms for every product read from PostgreSQL. Makes a cache miss visibly slower than a hit. Invalid values fall back to `0` with a warning in the log. |
 
 `DB_HOST=db` and `REDIS_HOST=redis` are set directly in `docker-compose.yml`, because they are the Compose service names. `.env` is listed in `.gitignore` and must never be committed. If you change the database credentials after the first start, run `docker compose down -v`, because PostgreSQL only applies them to an empty volume.
 
@@ -345,7 +350,7 @@ cache-aside-pattern-demo
 The browser loads the dashboard from Flask and sends product requests to the Flask API. For each product request, Flask checks Redis using a key such as `product:1`.
 
 - **Cache hit:** Redis has the product, so Flask returns it without querying PostgreSQL.
-- **Cache miss:** Flask reads the product from PostgreSQL, stores it in Redis for 60 seconds, and returns it.
+- **Cache miss:** Flask reads the product from PostgreSQL (about 500 ms because of the simulated `DB_DELAY_MS`), stores it in Redis for 60 seconds, and returns it.
 - The dashboard displays which source served the product and refreshes the cache metrics and event list.
 
 That is the cache-aside pattern: the application checks and populates the cache, while PostgreSQL remains the persistent source of product data.
