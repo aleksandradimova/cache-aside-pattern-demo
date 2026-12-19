@@ -288,6 +288,28 @@ Other event types: `CACHE INVALIDATED`, `INVALIDATION SKIPPED` (with `INVALIDATE
 
 Events are stored in a capped Redis list (`LPUSH` + `LTRIM`, newest 50 kept). They are returned in oldest-to-newest order and the endpoint returns up to the latest 20. Events that happen while Redis is down cannot be recorded; they only appear in the app logs (`docker compose logs app`). The dashboard displays the newest events first.
 
+## Prebuilt image (container registry)
+
+> **TODO(team):** the image has not been pushed yet. Replace `placeholder.invalid/dockerhub-user/cache-aside-demo` in `docker-compose.yml` and in the commands below with the real name (e.g. `<dockerhub-user>/cache-aside-demo`) after the first push. Until then, Compose cannot pull the placeholder and simply builds the image locally.
+
+The `app` service has both `image:` and `build:`. This lets the stack run on a machine that cannot build the image:
+
+```bash
+docker compose pull app      # download the pushed image
+docker compose up            # start without building
+```
+
+`docker compose up --build` still builds locally and tags the result with the same name.
+
+The image is built for both `amd64` (most cloud VMs, Codespaces) and `arm64` (Apple Silicon). To publish a new version (after `docker login`):
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t placeholder.invalid/dockerhub-user/cache-aside-demo:1.0.0 --push .
+```
+
+Use a new version tag (`1.0.1`, `1.0.2`, …) whenever the app code changes, update the tag in `docker-compose.yml`, and push again. Never use `latest`.
+
 ## Configuration
 
 All settings come from environment variables (twelve-factor app, factor III). Every variable has a working default in `docker-compose.yml`, so **no `.env` file is needed**. To override values, copy the example file and edit it:
