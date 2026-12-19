@@ -32,7 +32,7 @@ flowchart LR
     db --- vol
 ```
 
-- **proxy** (Traefik) is the only entry point. It finds the app containers through the Docker API (labels `traefik.enable=true`) and spreads requests over both replicas (round robin). It only routes to containers that are healthy.
+- **proxy** (Traefik) is the only entry point. It finds the app containers through the Docker API (labels `traefik.enable=true`) and spreads requests over both replicas (round robin). It only routes to containers that are healthy. If a replica dies, Traefik may still pick it for a moment; a 1 s connect timeout and a retry middleware (`app-retry`, up to 3 attempts) send the request to the other replica instead.
 - **app** is the only custom container, and it runs as **2 replicas**. Each replica answers with its `instance` (container hostname), so you can see which one served a request. It serves the dashboard and the REST API, and it implements the cache-aside logic: it reads from Redis first, falls back to PostgreSQL on a miss, and writes the result back to Redis. The hit/miss counters and the event log are also kept in Redis, so both replicas see the same numbers. A product cached by replica 1 is a hit for replica 2. The container health check calls `GET /live` (process is up), not `/health`, so a Redis outage does not take the replicas out of rotation.
 - **redis** is a shared, in-memory cache. If it fails, nothing is lost and the app keeps answering from PostgreSQL. The app uses 1 s timeouts and no automatic retries for Redis, so a Redis outage costs only a few milliseconds per request.
 - **db** stores the product data. On its first start it runs `database/init.sql` to create the sample data.
