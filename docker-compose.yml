@@ -13,6 +13,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secret}
       # Artificial delay (ms) for each database read, so a cache miss is visibly slow.
       DB_DELAY_MS: ${DB_DELAY_MS:-500}
+      # Experiment switch: "false" skips the cache delete on writes -> stale reads until the TTL expires.
+      INVALIDATE_ON_WRITE: ${INVALIDATE_ON_WRITE:-true}
     depends_on:
       db:
         condition: service_healthy

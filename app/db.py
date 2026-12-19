@@ -67,6 +67,28 @@ def fetch_product(product_id):
     return _row_to_product(row) if row else None
 
 
+def update_product(product_id, price=None, stock=None):
+    """Update price and/or stock (None = keep the current value) and commit.
+
+    Returns the updated product, or None if it does not exist.
+    Raises psycopg2.Error if the database is unreachable.
+    """
+    with closing(get_connection()) as conn:
+        with conn:  # commits on success, rolls back on error
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE products
+                    SET price = COALESCE(%s, price), stock = COALESCE(%s, stock)
+                    WHERE id = %s
+                    RETURNING id, name, category, price, stock
+                    """,
+                    (price, stock, product_id),
+                )
+                row = cur.fetchone()
+    return _row_to_product(row) if row else None
+
+
 def ping():
     with closing(get_connection()) as conn:
         with conn.cursor() as cur:
