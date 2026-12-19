@@ -1,54 +1,21 @@
-from collections import deque
-from contextlib import closing
-import json
-import os
-import threading
+import logging
 import time
 
 import psycopg2
 import redis
 from flask import Flask, jsonify, render_template
 
+import cache
+import db
+import stats
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
 app = Flask(__name__)
 
-cache_hits = 0
-cache_misses = 0
-event_log = deque(maxlen=50)
-stats_lock = threading.Lock()
 
-
-def get_db_connection():
-    return psycopg2.connect(
-        host=os.getenv("DB_HOST", "db"),
-        database=os.getenv("POSTGRES_DB", "shop"),
-        user=os.getenv("POSTGRES_USER", "admin"),
-        password=os.getenv("POSTGRES_PASSWORD", "secret"),
-        connect_timeout=3,
-    )
-
-
-cache = redis.Redis(
-    host=os.getenv("REDIS_HOST", "redis"),
-    port=int(os.getenv("REDIS_PORT", "6379")),
-    decode_responses=True,
-    socket_connect_timeout=1,
-    socket_timeout=1,
-)
-
-
-def record_event(message):
-    with stats_lock:
-        event_log.append(message)
-
-
-def record_cache_result(hit):
-    global cache_hits, cache_misses
-
-    with stats_lock:
-        if hit:
-            cache_hits += 1
-        else:
-            cache_misses += 1
+def elapsed_ms(start_time):
+    return round((time.perf_counter() - start_time) * 1000, 2)
 
 
 @app.route("/")
@@ -67,118 +34,102 @@ def health():
         services["redis"] = "unavailable"
 
     try:
-        with closing(get_db_connection()) as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1")
+        db.ping()
     except psycopg2.Error:
         app.logger.warning("Database health check failed", exc_info=True)
         services["database"] = "unavailable"
 
     healthy = all(status == "available" for status in services.values())
-    return jsonify({"status": "healthy" if healthy else "degraded", "services": services}), (
-        200 if healthy else 503
-    )
+    body = {"status": "healthy" if healthy else "degraded", "services": services, "instance": stats.INSTANCE}
+    return jsonify(body), (200 if healthy else 503)
 
 
 @app.route("/product/<int:product_id>")
 def get_product(product_id):
     start_time = time.perf_counter()
-    cache_key = f"product:{product_id}"
+    cache_key = cache.product_key(product_id)
     cache_available = True
 
+    # 1. Look in the cache first.
     try:
-        cached_product = cache.get(cache_key)
-        if cached_product:
-            product = json.loads(cached_product)
-            record_cache_result(hit=True)
-            record_event(f"CACHE HIT -> {cache_key}")
+        product = cache.get_product(product_id)
+        if product is not None:
+            stats.record_result(hit=True)
+            stats.record_event(f"CACHE HIT -> {cache_key}")
             return jsonify(
                 {
                     "source": "redis",
-                    "response_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                    "instance": stats.INSTANCE,
+                    "response_time_ms": elapsed_ms(start_time),
                     "product": product,
                 }
             )
     except redis.RedisError:
         cache_available = False
         app.logger.warning("Redis read failed for %s", cache_key, exc_info=True)
-        record_event(f"CACHE UNAVAILABLE -> {cache_key}")
-    except (TypeError, json.JSONDecodeError):
+        stats.record_event(f"CACHE UNAVAILABLE -> {cache_key}")
+    except ValueError:  # corrupt JSON in the cache
         app.logger.warning("Invalid cached product for %s", cache_key, exc_info=True)
         try:
-            cache.delete(cache_key)
+            cache.delete_product(product_id)
         except redis.RedisError:
             cache_available = False
             app.logger.warning("Could not remove invalid cache entry %s", cache_key, exc_info=True)
-        record_event(f"INVALID CACHE ENTRY -> {cache_key}")
+        stats.record_event(f"INVALID CACHE ENTRY -> {cache_key}")
 
-    record_cache_result(hit=False)
+    # 2. Miss: read from the source of truth.
+    stats.record_result(hit=False)
     if cache_available:
-        record_event(f"CACHE MISS -> {cache_key}")
+        stats.record_event(f"CACHE MISS -> {cache_key}")
 
     try:
-        with closing(get_db_connection()) as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT id, name, category, price, stock
-                    FROM products
-                    WHERE id = %s
-                    """,
-                    (product_id,),
-                )
-                row = cur.fetchone()
+        product = db.fetch_product(product_id)
     except psycopg2.Error:
         app.logger.exception("Database query failed for product %s", product_id)
         return jsonify({"error": "The product database is currently unavailable."}), 503
 
-    if row is None:
+    if product is None:
+        # Not cached on purpose: errors and 404s never go into the cache.
         return jsonify({"error": "Product not found."}), 404
 
-    product = {
-        "id": row[0],
-        "name": row[1],
-        "category": row[2],
-        "price": float(row[3]),
-        "stock": row[4],
-    }
-
+    # 3. Store the result in the cache for the next request.
     if cache_available:
         try:
-            cache.setex(cache_key, 60, json.dumps(product))
-            record_event(f"STORED IN CACHE -> {cache_key}")
+            cache.set_product(product)
+            stats.record_event(f"STORED IN CACHE -> {cache_key}")
         except redis.RedisError:
             app.logger.warning("Redis write failed for %s", cache_key, exc_info=True)
-            record_event(f"CACHE WRITE FAILED -> {cache_key}")
+            stats.record_event(f"CACHE WRITE FAILED -> {cache_key}")
 
     return jsonify(
         {
             "source": "database",
-            "response_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+            "instance": stats.INSTANCE,
+            "response_time_ms": elapsed_ms(start_time),
             "product": product,
         }
     )
 
 
+STATS_UNAVAILABLE = {"error": "Statistics unavailable: Redis is not reachable."}
+
+
 @app.route("/stats")
-def stats():
-    with stats_lock:
-        total_requests = cache_hits + cache_misses
-        hit_rate = round(cache_hits / total_requests * 100, 2) if total_requests else 0
-        return jsonify(
-            {
-                "cache_hits": cache_hits,
-                "cache_misses": cache_misses,
-                "total_requests": total_requests,
-                "hit_rate": hit_rate,
-            }
-        )
+def get_stats():
+    try:
+        return jsonify(stats.get_stats())
+    except redis.RedisError:
+        app.logger.warning("Could not read stats from Redis", exc_info=True)
+        return jsonify(STATS_UNAVAILABLE), 503
 
 
 @app.route("/events")
-def events():
-    with stats_lock:
-        return jsonify(list(event_log)[-20:])
+def get_events():
+    try:
+        return jsonify(stats.get_events())
+    except redis.RedisError:
+        app.logger.warning("Could not read events from Redis", exc_info=True)
+        return jsonify(STATS_UNAVAILABLE), 503
 
 
 if __name__ == "__main__":

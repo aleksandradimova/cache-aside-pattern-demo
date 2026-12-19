@@ -56,6 +56,21 @@ function updateMetrics(stats) {
     document.getElementById("hitRateMeter").setAttribute("aria-valuenow", String(Math.min(100, Math.max(0, hitRate))));
 }
 
+function showMetricsUnavailable() {
+    for (const id of ["hitRateValue", "cacheHitsValue", "cacheMissesValue", "totalRequestsValue"]) {
+        document.getElementById(id).textContent = "n/a";
+    }
+    document.getElementById("hitRateBar").style.width = "0%";
+    document.getElementById("hitRateMeter").setAttribute("aria-valuenow", "0");
+}
+
+function renderEventsUnavailable() {
+    const item = document.createElement("li");
+    item.className = "activity-empty";
+    item.textContent = "Event log unavailable (Redis is not reachable).";
+    eventList.replaceChildren(item);
+}
+
 function eventKind(message) {
     if (message.includes("CACHE HIT")) {
         return { kind: "hit", marker: "✓" };
@@ -107,13 +122,20 @@ async function refreshDashboard() {
     const results = await Promise.allSettled([fetchJson("/stats"), fetchJson("/events")]);
 
     const statsResult = results[0];
-    if (statsResult.status === "fulfilled" && statsResult.value.response.ok) {
+    const statsOk = statsResult.status === "fulfilled" && statsResult.value.response.ok;
+    // Stats and events live in Redis. If Redis is down, /stats returns 503.
+    document.getElementById("statsNotice").hidden = statsOk;
+    if (statsOk) {
         updateMetrics(statsResult.value.data);
+    } else {
+        showMetricsUnavailable();
     }
 
     const eventsResult = results[1];
     if (eventsResult.status === "fulfilled" && eventsResult.value.response.ok && Array.isArray(eventsResult.value.data)) {
         renderEvents(eventsResult.value.data);
+    } else {
+        renderEventsUnavailable();
     }
 
     window.clearTimeout(refreshTimer);
@@ -171,7 +193,11 @@ function renderProduct(data, roundTripMs) {
     timingValue.textContent = `${Number(data.response_time_ms).toFixed(2)} ms`;
     roundTripLabel.textContent = "Round trip";
     roundTripValue.textContent = `${roundTripMs.toFixed(2)} ms`;
-    timing.append(timingLabel, timingValue, roundTripLabel, roundTripValue);
+    const instanceLabel = document.createElement("span");
+    const instanceValue = document.createElement("strong");
+    instanceLabel.textContent = "Instance";
+    instanceValue.textContent = data.instance || "unknown";
+    timing.append(timingLabel, timingValue, roundTripLabel, roundTripValue, instanceLabel, instanceValue);
 
     resultPanel.replaceChildren(heading, details, timing);
     resultPanel.dataset.state = "success";

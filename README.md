@@ -24,8 +24,8 @@ flowchart LR
     db --- vol
 ```
 
-- **app** is the only custom container. It serves the dashboard and the REST API, and it implements the cache-aside logic: it reads from Redis first, falls back to PostgreSQL on a miss, and writes the result back to Redis.
-- **redis** is a shared, in-memory cache. If it fails, nothing is lost and the app keeps answering from PostgreSQL.
+- **app** is the only custom container. It serves the dashboard and the REST API, and it implements the cache-aside logic: it reads from Redis first, falls back to PostgreSQL on a miss, and writes the result back to Redis. The hit/miss counters and the event log are also kept in Redis, so every app instance sees the same numbers.
+- **redis** is a shared, in-memory cache. If it fails, nothing is lost and the app keeps answering from PostgreSQL. The app uses 1 s timeouts and no automatic retries for Redis, so a Redis outage costs only a few milliseconds per request.
 - **db** stores the product data. On its first start it runs `database/init.sql` to create the sample data.
 - The containers reach each other by service name (`redis`, `db`) through Docker Compose's internal DNS. Only the app port is published on the host; PostgreSQL and Redis are reachable only inside the Compose network.
 - PostgreSQL stores its data in the named volume `pgdata`, so data survives `docker compose down`. `docker compose down -v` deletes the volume.
@@ -104,7 +104,7 @@ The database is initialized with these sample products:
 3. Run the same query again. It should show **Redis cache** as its source; PostgreSQL is not queried on a cache hit.
 4. Try IDs `2` and `3` to see the same flow for the other sample products.
 
-The dashboard refreshes its metrics and activity automatically. The cache hit rate and counters are in memory and reset when the Flask container restarts.
+The dashboard refreshes its metrics and activity automatically. The hit/miss counters and the event log are stored in Redis (`stats:hits`, `stats:misses`, `events`), so they survive an app restart and would be shared by several app instances. If Redis is down, the dashboard shows "Statistics unavailable" while product lookups keep working.
 
 If product `1` is already cached, its first lookup will come from Redis instead. To force a fresh demonstration, restart Redis and wait for the service status to recover:
 
@@ -131,6 +131,7 @@ Example response on a cache miss (the response time varies):
 ```json
 {
   "source": "database",
+  "instance": "0af5f6dc68f5",
   "response_time_ms": 8.42,
   "product": {
     "id": 1,
@@ -142,7 +143,7 @@ Example response on a cache miss (the response time varies):
 }
 ```
 
-Repeating the request within 60 seconds should return `"source": "redis"` with the same product. The browser dashboard shows the product, its source, backend response time, and total round-trip time.
+`instance` is the hostname of the app container that answered (Docker uses the short container ID). Repeating the request within 60 seconds should return `"source": "redis"` with the same product. The browser dashboard shows the product, its source, backend response time, and total round-trip time.
 
 A product ID that is not in the sample data, such as `/product/99`, returns HTTP `404`:
 
@@ -171,7 +172,15 @@ Example after looking up product `1` twice:
 }
 ```
 
-The exact values depend on the requests made since the Flask process started. A product lookup that misses the cache counts as a miss, including a lookup for an unknown product.
+The counters are kept in Redis, so they survive an app restart. They reset when the Redis container is recreated (for example after `docker compose down`). A product lookup that misses the cache counts as a miss, including a lookup for an unknown product.
+
+If Redis is unavailable, `/stats` and `/events` return HTTP `503`:
+
+```json
+{
+  "error": "Statistics unavailable: Redis is not reachable."
+}
+```
 
 ### Check service health
 
@@ -189,7 +198,8 @@ When both dependencies are reachable, the endpoint returns HTTP `200`:
   "services": {
     "redis": "available",
     "database": "available"
-  }
+  },
+  "instance": "0af5f6dc68f5"
 }
 ```
 
@@ -207,13 +217,13 @@ Example after a miss followed by a hit:
 
 ```json
 [
-  "CACHE MISS -> product:1",
-  "STORED IN CACHE -> product:1",
-  "CACHE HIT -> product:1"
+  "CACHE MISS -> product:1 (instance 0af5f6dc68f5)",
+  "STORED IN CACHE -> product:1 (instance 0af5f6dc68f5)",
+  "CACHE HIT -> product:1 (instance 0af5f6dc68f5)"
 ]
 ```
 
-Events are returned in oldest-to-newest order and the endpoint returns up to the latest 20. The dashboard displays the newest events first.
+Events are stored in a capped Redis list (`LPUSH` + `LTRIM`, newest 50 kept). They are returned in oldest-to-newest order and the endpoint returns up to the latest 20. Events that happen while Redis is down cannot be recorded; they only appear in the app logs (`docker compose logs app`). The dashboard displays the newest events first.
 
 ## Configuration
 
@@ -303,7 +313,10 @@ Use one of the sample IDs: `1`, `2`, or `3`. The API returns HTTP `404` for IDs 
 ```text
 cache-aside-pattern-demo
 ├── app
-│   ├── app.py
+│   ├── app.py            # Flask routes (cache-aside read path)
+│   ├── cache.py          # Redis access for cached products
+│   ├── db.py             # PostgreSQL access
+│   ├── stats.py          # hit/miss counters and event log in Redis
 │   ├── requirements.txt
 │   ├── static
 │   │   ├── app.js
