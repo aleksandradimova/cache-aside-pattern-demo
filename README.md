@@ -15,7 +15,7 @@ A Dockerized Flask application that demonstrates the **cache-aside pattern** wit
 - **Invalidation on write:** `PUT /product/<id>` updates PostgreSQL first and then deletes the cached copy, so the next read loads the new value. With invalidation switched off you can see **stale data** until the TTL expires.
 - **Graceful degradation:** if Redis fails, the app keeps answering from PostgreSQL (slower, no caching) and recovers by itself when Redis is back. If one replica fails, Traefik sends requests to the other one. If PostgreSQL fails, products that are still cached keep being served until their TTL runs out.
 
-**Why we chose this topic.** TODO(team): two or three sentences in your own words on why the group picked caching / cache-aside (to be written or confirmed by Aleksandra, Patrick and Noel).
+**Why we chose this topic.** We wanted to see how caching can be used in a distributed application and how an in-memory store (Redis) and a relational database (PostgreSQL) work together in the cache-aside pattern.
 
 ## Architecture
 
