@@ -30,6 +30,8 @@
 
             <div class="topbar-meta">
                 <span class="environment-label">CACHE-ASIDE DEMO</span>
+                <!-- Read-only: set with INVALIDATE_ON_WRITE in docker-compose.yml / .env. -->
+                <span class="mode-chip" id="invalidationMode" data-state="unknown" title="Set with the INVALIDATE_ON_WRITE environment variable">Invalidate on write: …</span>
                 <span class="system-status" id="systemStatus" data-state="checking" role="status" aria-live="polite">
                     <span class="status-dot" aria-hidden="true"></span>
                     <span id="systemStatusText">Checking services</span>
@@ -242,7 +244,7 @@
 
             <footer class="footer">
                 <span>Cacheflow <span class="footer-separator">/</span> Cache-aside pattern</span>
-                <span>Flask <i></i> Redis <i></i> PostgreSQL</span>
+                <span>Flask <i></i> Redis <i></i> PostgreSQL <i></i> <a id="traefikLink" href="http://localhost:8080/" target="_blank" rel="noopener">Traefik dashboard ↗</a></span>
             </footer>
         </main>
     </div>

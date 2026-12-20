@@ -27,6 +27,21 @@ async function fetchJson(url) {
     return { response, data };
 }
 
+const SERVICE_NAMES = { redis: "Redis", database: "PostgreSQL" };
+
+// Shows the INVALIDATE_ON_WRITE setting (from /health). OFF = the stale-data experiment.
+function updateInvalidationMode(config) {
+    const chip = document.getElementById("invalidationMode");
+    if (!config || typeof config.invalidate_on_write !== "boolean") {
+        chip.dataset.state = "unknown";
+        chip.textContent = "Invalidate on write: ?";
+        return;
+    }
+    const on = config.invalidate_on_write;
+    chip.dataset.state = on ? "on" : "off";
+    chip.textContent = `Invalidate on write: ${on ? "ON" : "OFF (stale reads possible)"}`;
+}
+
 async function refreshHealth() {
     try {
         const { response, data } = await fetchJson("/health");
@@ -34,10 +49,13 @@ async function refreshHealth() {
             .filter(([, state]) => state !== "available")
             .map(([service]) => service);
 
+        updateInvalidationMode(data.config);
+
         if (response.ok && data.status === "healthy") {
             setSystemStatus("healthy", "All services operational");
         } else if (unavailable.length) {
-            setSystemStatus("degraded", `${unavailable.join(" + ")} unavailable`);
+            const names = unavailable.map((service) => SERVICE_NAMES[service] || service);
+            setSystemStatus("degraded", `Degraded: ${names.join(" + ")} unavailable`);
         } else {
             setSystemStatus("degraded", "Service health degraded");
         }
@@ -193,6 +211,15 @@ function renderProduct(data, roundTripMs) {
     instance.className = "result-instance";
     instance.textContent = `instance ${data.instance || "unknown"}`;
     sourceBox.append(source, latency, instance);
+    // Remaining cache lifetime: after it runs out, the next lookup is a miss again.
+    if (data.ttl_seconds !== null && data.ttl_seconds !== undefined) {
+        const ttl = document.createElement("span");
+        ttl.className = "result-instance";
+        ttl.textContent = fromCache
+            ? `expires in ${data.ttl_seconds} s`
+            : `cached for ${data.ttl_seconds} s`;
+        sourceBox.append(ttl);
+    }
     heading.append(productName, sourceBox);
 
     details.className = "product-details";
@@ -345,4 +372,16 @@ document.querySelectorAll(".quick-query").forEach((button) => {
     });
 });
 
+// The Traefik dashboard runs on port 8080 of the same host. In GitHub Codespaces the
+// port is part of the host name (<name>-8000.app.github.dev), so replace it there.
+function setTraefikLink() {
+    const link = document.getElementById("traefikLink");
+    const { protocol, hostname } = window.location;
+    const codespace = hostname.match(/^(.*)-\d+(\.app\.github\.dev)$/);
+    link.href = codespace
+        ? `${protocol}//${codespace[1]}-8080${codespace[2]}/`
+        : `${protocol}//${hostname}:8080/`;
+}
+
+setTraefikLink();
 refreshDashboard();

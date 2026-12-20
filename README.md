@@ -142,7 +142,7 @@ Changes made with `PUT /product/<id>` or the update form are stored in the `pgda
 
 The dashboard refreshes its metrics and activity automatically. The hit/miss counters and the event log are stored in Redis (`stats:hits`, `stats:misses`, `events`), so they survive an app restart and are shared by both app replicas. If Redis is down, the dashboard shows "Statistics unavailable" while product lookups keep working.
 
-Below the source, the result shows the **instance** that answered. Run the same query a few times: the instance alternates between the two replicas, and both serve the product from Redis, because the cache is shared.
+Below the source, the result shows the **instance** that answered and how long the entry stays cached ("cached for 60 s" after a miss, "expires in N s" on a hit). Run the same query a few times: the instance alternates between the two replicas, and both serve the product from Redis, because the cache is shared.
 
 If product `1` is already cached, its first lookup will come from Redis instead. To force a fresh demonstration, delete the cached entry:
 
@@ -199,13 +199,17 @@ Expected: `instance` alternates between the two replicas (Traefik round robin), 
 
 The dashboard's **Total requests** and **Hit rate** count the requests of both replicas.
 
+The header shows the service status (e.g. "Degraded: Redis unavailable") and the current **Invalidate on write** mode: `ON` normally, `OFF (stale reads possible)` when the app was started with `INVALIDATE_ON_WRITE=false`. The mode is read-only in the dashboard; it is set through the environment. The footer links to the Traefik dashboard (port `8080`).
+
+The dashboard only *shows* failures. To cause them (stop Redis, PostgreSQL or a replica), use the `docker compose` commands in the demo below. The app deliberately has no access to the Docker API.
+
 ### 3. Expiry (TTL)
 
 ```bash
 docker compose exec redis redis-cli TTL product:1
 ```
 
-Expected: the number of seconds the entry has left (at most `60`). When the TTL has run out, `TTL` returns `-2` (key does not exist), and the next lookup is a miss again:
+Expected: the number of seconds the entry has left (at most `60`). The dashboard shows the same value on a hit ("expires in N s"), and the API returns it as `ttl_seconds`. When the TTL has run out, `TTL` returns `-2` (key does not exist), and the next lookup is a miss again:
 
 ```bash
 curl -s localhost:8000/product/1 | jq -c '{source, response_time_ms}'
@@ -240,7 +244,7 @@ You can do the same with the **Update a product** form in the dashboard; the act
 
 ### 5. Stale data without invalidation
 
-Restart the app replicas with invalidation switched off, then wait until they are `(healthy)` again (`docker compose ps`):
+Restart the app replicas with invalidation switched off, then wait until they are `(healthy)` again (`docker compose ps`). The dashboard header then shows **Invalidate on write: OFF**:
 
 ```bash
 INVALIDATE_ON_WRITE=false docker compose up -d
@@ -278,7 +282,7 @@ curl -s localhost:8000/product/3 | jq -c '{source, instance, response_time_ms}'
 curl -s -w ' HTTP %{http_code}\n' localhost:8000/health
 ```
 
-Expected: lookups still work, but every one is a slow `database` read on both replicas; `/health` returns `503`. The dashboard shows "redis unavailable" and "Statistics unavailable". The replicas stay `(healthy)` in `docker compose ps`, because their health check (`/live`) does not depend on Redis:
+Expected: lookups still work, but every one is a slow `database` read on both replicas; `/health` returns `503`. The dashboard shows "Degraded: Redis unavailable" and "Statistics unavailable". The replicas stay `(healthy)` in `docker compose ps`, because their health check (`/live`) does not depend on Redis:
 
 ```text
 {"source":"database","instance":"0b612b9b9640","response_time_ms":521.0}
@@ -356,6 +360,7 @@ Example response on a cache miss (the response time varies):
   "source": "database",
   "instance": "0af5f6dc68f5",
   "response_time_ms": 521.13,
+  "ttl_seconds": 60,
   "product": {
     "id": 1,
     "name": "Laptop",
@@ -366,7 +371,7 @@ Example response on a cache miss (the response time varies):
 }
 ```
 
-`instance` is the hostname of the app container that answered (Docker uses the short container ID). `response_time_ms` is the time spent in the backend. A miss takes about 500 ms, because every database read waits `DB_DELAY_MS` (simulated slow query, `SELECT pg_sleep(0.5)` in PostgreSQL). Repeating the request within 60 seconds should return `"source": "redis"` with the same product in about 1 ms:
+`instance` is the hostname of the app container that answered (Docker uses the short container ID). `ttl_seconds` is how long the entry stays in the cache: `60` right after a miss stored it, the remaining seconds on a hit, and `null` if Redis is unavailable. `response_time_ms` is the time spent in the backend. A miss takes about 500 ms, because every database read waits `DB_DELAY_MS` (simulated slow query, `SELECT pg_sleep(0.5)` in PostgreSQL). Repeating the request within 60 seconds should return `"source": "redis"` with the same product in about 1 ms:
 
 ```bash
 curl -s localhost:8000/product/1 | jq .response_time_ms
@@ -470,11 +475,16 @@ When both dependencies are reachable, the endpoint returns HTTP `200`:
     "redis": "available",
     "database": "available"
   },
-  "instance": "0af5f6dc68f5"
+  "instance": "0af5f6dc68f5",
+  "config": {
+    "invalidate_on_write": true,
+    "cache_ttl_seconds": 60,
+    "db_delay_ms": 500
+  }
 }
 ```
 
-If Redis or PostgreSQL is unavailable, the endpoint returns HTTP `503` and reports the unavailable dependency. `/health` is for the dashboard and for people; it is **not** used as the container health check, because then a Redis outage would mark all replicas unhealthy and Traefik would stop sending them traffic. The dashboard also displays this state. Product lookups can still read from PostgreSQL when Redis is unavailable, but caching will not be available until Redis recovers.
+If Redis or PostgreSQL is unavailable, the endpoint returns HTTP `503` and reports the unavailable dependency. `config` is a read-only view of the experiment settings (changed only through environment variables); the dashboard uses it for the "Invalidate on write" indicator. `/health` is for the dashboard and for people; it is **not** used as the container health check, because then a Redis outage would mark all replicas unhealthy and Traefik would stop sending them traffic. The dashboard also displays this state. Product lookups can still read from PostgreSQL when Redis is unavailable, but caching will not be available until Redis recovers.
 
 ### View cache events
 
