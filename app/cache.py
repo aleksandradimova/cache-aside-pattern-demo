@@ -40,6 +40,19 @@ def set_product(product):
     client.setex(product_key(product["id"]), CACHE_TTL_SECONDS, json.dumps(product))
 
 
+def ttl_seconds(product_id):
+    """Remaining lifetime of the cached product in seconds, or None if unknown.
+
+    Only for display in the dashboard, so a Redis error here must not fail the request.
+    """
+    try:
+        ttl = client.ttl(product_key(product_id))
+    except redis.RedisError:
+        return None
+    # -2 = key gone (expired in the meantime), -1 = no expiry set: both "unknown" here.
+    return ttl if ttl >= 0 else None
+
+
 def delete_product(product_id):
     client.delete(product_key(product_id))
 

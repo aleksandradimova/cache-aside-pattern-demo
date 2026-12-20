@@ -191,6 +191,38 @@ a:focus-visible {
     color: #f08787;
 }
 
+.mode-chip {
+    display: inline-flex;
+    min-height: 34px;
+    align-items: center;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(19, 27, 47, 0.7);
+    color: #b8c2d8;
+    font-family: "DM Mono", Consolas, monospace;
+    font-size: 10px;
+}
+
+.mode-chip[data-state="on"] {
+    border-color: rgba(82, 214, 154, 0.35);
+}
+
+/* OFF is the stale-data experiment: make it hard to miss. */
+.mode-chip[data-state="off"] {
+    border-color: rgba(240, 180, 90, 0.6);
+    color: var(--amber);
+}
+
+.footer a {
+    color: inherit;
+}
+
+.footer a:hover,
+.footer a:focus-visible {
+    color: #b8c2d8;
+}
+
 main {
     padding: 55px 0 27px;
 }
@@ -1102,7 +1134,9 @@ h1 span {
     }
 
     .topbar-meta {
-        gap: 0;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 6px;
     }
 
     main {

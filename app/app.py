@@ -73,7 +73,18 @@ def health():
         services["database"] = "unavailable"
 
     healthy = all(status == "available" for status in services.values())
-    body = {"status": "healthy" if healthy else "degraded", "services": services, "instance": stats.INSTANCE}
+    body = {
+        "status": "healthy" if healthy else "degraded",
+        "services": services,
+        "instance": stats.INSTANCE,
+        # Read-only view of the experiment settings, so the dashboard can show which mode
+        # is active. They are changed through environment variables, not through the API.
+        "config": {
+            "invalidate_on_write": INVALIDATE_ON_WRITE,
+            "cache_ttl_seconds": cache.CACHE_TTL_SECONDS,
+            "db_delay_ms": round(db.DB_DELAY_SECONDS * 1000),
+        },
+    }
     return jsonify(body), (200 if healthy else 503)
 
 
@@ -94,6 +105,8 @@ def get_product(product_id):
                     "source": "redis",
                     "instance": stats.INSTANCE,
                     "response_time_ms": elapsed_ms(start_time),
+                    # Seconds until this entry expires and the next lookup is a miss again.
+                    "ttl_seconds": cache.ttl_seconds(product_id),
                     "product": product,
                 }
             )
@@ -126,9 +139,11 @@ def get_product(product_id):
         return jsonify({"error": "Product not found."}), 404
 
     # 3. Store the result in the cache for the next request.
+    ttl_seconds = None
     if cache_available:
         try:
             cache.set_product(product)
+            ttl_seconds = cache.CACHE_TTL_SECONDS
             stats.record_event(f"STORED IN CACHE -> {cache_key}")
         except redis.RedisError:
             app.logger.warning("Redis write failed for %s", cache_key, exc_info=True)
@@ -139,6 +154,8 @@ def get_product(product_id):
             "source": "database",
             "instance": stats.INSTANCE,
             "response_time_ms": elapsed_ms(start_time),
+            # Freshly cached for the full TTL, or None if it could not be cached.
+            "ttl_seconds": ttl_seconds,
             "product": product,
         }
     )
