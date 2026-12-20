@@ -118,7 +118,7 @@ docker compose logs -f app
 | Host port | Service | Needed? | Purpose |
 |---:|---|---|---|
 | `8000` | proxy (Traefik) | **required** | Dashboard and API (forwarded to the two app replicas) |
-| `8080` | proxy (Traefik) | optional | Traefik dashboard (routers, services, healthy replicas) at [http://localhost:8080](http://localhost:8080) |
+| `8080` | proxy (Traefik) | optional | Traefik dashboard (routers, services, healthy replicas) at [http://localhost:8080](http://localhost:8080). In GitHub Codespaces it may not load through port forwarding; it is not needed for the demo. |
 
 Nothing else needs to be open. The app replicas (5000), PostgreSQL (5432) and Redis (6379) are only reachable inside the Compose network; use `docker compose exec` to inspect them (see [Inspect the database and cache](#inspect-the-database-and-cache)). The host port `8000` can be changed with `APP_PORT`.
 
