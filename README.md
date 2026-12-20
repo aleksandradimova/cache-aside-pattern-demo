@@ -527,9 +527,7 @@ Events are stored in a capped Redis list (`LPUSH` + `LTRIM`, newest 50 kept). Th
 
 ## Prebuilt image (container registry)
 
-> **TODO(team):** the image has not been pushed yet. Replace `placeholder.invalid/dockerhub-user/cache-aside-demo` in `docker-compose.yml` and in the commands below with the real name (e.g. `<dockerhub-user>/cache-aside-demo`) after the first push. Until then, Compose cannot pull the placeholder and simply builds the image locally.
-
-The `app` service has both `image:` and `build:`. This lets the stack run on a machine that cannot build the image:
+The app image is published on Docker Hub as [`pade94/cache-aside-demo`](https://hub.docker.com/r/pade94/cache-aside-demo). The `app` service has both `image:` and `build:`. This lets the stack run on a machine that cannot build the image:
 
 ```bash
 docker compose pull app      # download the pushed image
@@ -542,7 +540,7 @@ The image is built for both `amd64` (most cloud VMs, Codespaces) and `arm64` (Ap
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -t placeholder.invalid/dockerhub-user/cache-aside-demo:1.0.0 --push .
+  -t pade94/cache-aside-demo:1.0.0 --push .
 ```
 
 Use a new version tag (`1.0.1`, `1.0.2`, …) whenever the app code changes, update the tag in `docker-compose.yml`, and push again. Never use `latest`.

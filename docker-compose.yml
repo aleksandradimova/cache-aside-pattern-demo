@@ -23,11 +23,10 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
 
   app:
-    # TODO(team): replace with the real name, e.g. <dockerhub-user>/cache-aside-demo:1.0.0 (or ghcr.io/...),
-    # once the image is pushed. The ".invalid" domain can never be pulled, so until then Compose builds locally.
+    # Public image on Docker Hub (amd64 + arm64). Bump the tag whenever the app code changes.
     # `up --build` builds locally and tags the result with this name;
     # `docker compose pull app` downloads the pushed image instead (no local build needed).
-    image: placeholder.invalid/dockerhub-user/cache-aside-demo:1.0.0
+    image: pade94/cache-aside-demo:1.0.0
     build: .
     # No ports: two replicas can't share one host port. Traffic comes through the proxy.
     deploy:
