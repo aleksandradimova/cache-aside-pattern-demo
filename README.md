@@ -275,21 +275,27 @@ docker compose up -d
 
 ### 6. Redis failure and recovery
 
+Delete product 3 from the cache first (so the recovery below starts with a miss), then stop Redis:
+
 ```bash
+docker compose exec redis redis-cli DEL product:3 > /dev/null
 docker compose stop redis
 curl -s localhost:8000/product/3 | jq -c '{source, instance, response_time_ms}'
 curl -s localhost:8000/product/3 | jq -c '{source, instance, response_time_ms}'
-curl -s -w ' HTTP %{http_code}\n' localhost:8000/health
+curl -s localhost:8000/health | jq -c '{status, services}'
+curl -s -o /dev/null -w 'HTTP %{http_code}\n' localhost:8000/health
 ```
 
 Expected: lookups still work, but every one is a slow `database` read on both replicas; `/health` returns `503`. The dashboard shows "Degraded: Redis unavailable" and "Statistics unavailable". The replicas stay `(healthy)` in `docker compose ps`, because their health check (`/live`) does not depend on Redis:
 
 ```text
-{"source":"database","instance":"0b612b9b9640","response_time_ms":521.0}
-{"source":"database","instance":"722fc34b20be","response_time_ms":530.52}
-{"instance":"0b612b9b9640","services":{"database":"available","redis":"unavailable"},"status":"degraded"}
- HTTP 503
+{"source":"database","instance":"3230ba148f45","response_time_ms":521.17}
+{"source":"database","instance":"c448e08ac646","response_time_ms":527.84}
+{"status":"degraded","services":{"database":"available","redis":"unavailable"}}
+HTTP 503
 ```
+
+The instance IDs and times differ on your machine. (`/health` also returns `instance` and `config`; `jq` shows only the relevant fields.)
 
 Start Redis again. Caching resumes **without restarting the app**: the next lookup stores the product, the one after it is a hit, and `/health` is `200` again:
 
@@ -297,6 +303,15 @@ Start Redis again. Caching resumes **without restarting the app**: the next look
 docker compose start redis
 curl -s localhost:8000/product/3 | jq -c '{source, instance}'
 curl -s localhost:8000/product/3 | jq -c '{source, instance}'
+curl -s localhost:8000/health | jq -c '{status, services}'
+curl -s -o /dev/null -w 'HTTP %{http_code}\n' localhost:8000/health
+```
+
+```text
+{"source":"database","instance":"c448e08ac646"}
+{"source":"redis","instance":"3230ba148f45"}
+{"status":"healthy","services":{"database":"available","redis":"available"}}
+HTTP 200
 ```
 
 ### 7. Replica failure
@@ -321,18 +336,20 @@ Make sure product 1 is cached and product 2 is not, then stop PostgreSQL:
 
 ```bash
 curl -s localhost:8000/product/1 > /dev/null
-docker compose exec redis redis-cli DEL product:2
+docker compose exec redis redis-cli DEL product:2 > /dev/null
 docker compose stop db
 curl -s localhost:8000/product/1 | jq -c '{source, response_time_ms}'
 curl -s -w ' HTTP %{http_code}\n' localhost:8000/product/2
+curl -s localhost:8000/health | jq -c '{status, services}'
 ```
 
 Expected: the cached product is still served from Redis (until its TTL runs out), the uncached one fails with `503`, and `/health` reports the database as unavailable:
 
 ```text
-{"source":"redis","response_time_ms":0.53}
+{"source":"redis","response_time_ms":0.45}
 {"error":"The product database is currently unavailable."}
  HTTP 503
+{"status":"degraded","services":{"database":"unavailable","redis":"available"}}
 ```
 
 Start PostgreSQL again; lookups work again without restarting the app:
